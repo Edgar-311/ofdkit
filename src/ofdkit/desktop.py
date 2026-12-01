@@ -1,4 +1,4 @@
-"""Optional, local desktop window for people who prefer file dialogs to commands."""
+"""Optional desktop tools for reading local OFD documents and reviewing batches."""
 
 from __future__ import annotations
 
@@ -6,114 +6,62 @@ import queue
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .batch import InvoiceFile, check_buyer, find_ofd_files, problems, read_invoice_files, summary
-from .document import OFDDocument
+from .desktop_data import (
+    FILTER_CHOICES,
+    Batch,
+    BatchColumn,
+    BatchRow,
+    Preview,
+    TextHit,
+    find_preview,
+    read_preview,
+    sample_preview,
+    save_batch,
+    save_text,
+    scan_batch,
+    select_batch_rows,
+)
 from .errors import OFDError
-from .export_output import atomic_output, output_path
-from .report import summary_text
-from .xlsx import write_invoices_xlsx
+from .document_tools import MAX_QUERY_LENGTH
+from .page_range import parse_page_range
 
 try:
     import tkinter as tk
     from tkinter import filedialog, font, messagebox, ttk
     from tkinter.scrolledtext import ScrolledText
-except ImportError:
+except (ImportError, OSError):
     tk = None  # type: ignore[assignment]
 
 
-@dataclass(frozen=True)
-class _Preview:
-    source: Path
-    pages: tuple[str, ...]
-    warning_count: int
+_PREVIEW_CHARS = 250_000
+_BATCH_PAGE_SIZE = 250
+_RECENT_LIMIT = 8
+_BATCH_COLUMNS: tuple[tuple[BatchColumn, str, int], ...] = (
+    ("status", "状态", 118),
+    ("date", "开票日期", 100),
+    ("number", "发票号码", 153),
+    ("seller", "销售方", 144),
+    ("amount", "价税合计", 96),
+    ("file", "文件", 230),
+)
 
 
-@dataclass(frozen=True)
-class _Batch:
-    sources: list[Path]
-    results: list[InvoiceFile]
-    exclude_duplicates: bool
-    review: str
-
-
-def _read_preview(source: Path) -> _Preview:
-    with OFDDocument(source) as document:
-        pages = []
-        warning_count = 0
-        for page in document.pages:
-            try:
-                pages.append(page.text())
-            except OFDError:
-                pages.append("")
-                warning_count += 1
-        return _Preview(source, tuple(pages), warning_count + len(document.warnings))
-
-
-def _save_text(preview: _Preview, destination: Path) -> Path:
-    path = output_path(destination, [preview.source])
-    if path.suffix.lower() != ".txt":
-        raise ValueError("请选择以 .txt 结尾的文件名。")
-    with atomic_output(path) as stream:
-        stream.write("\n\n".join(preview.pages).encode("utf-8"))
-    return path
-
-
-def _scan(source: Path, recursive: bool, buyer: str, exclude_duplicates: bool) -> _Batch:
-    files, missing = find_ofd_files([source], recursive)
-    if missing:
-        raise ValueError(f"找不到 {missing[0]}。请重新选择。")
-    if not files:
-        hint = "可以勾选“包含子文件夹”后重新检查。" if not recursive else ""
-        raise ValueError(f"这个文件夹里没有找到 OFD 文件。{hint}")
-
-    results = read_invoice_files(files)
-    if buyer:
-        check_buyer(results, [buyer])
-    lines = [summary_text(summary(results, exclude_duplicates=exclude_duplicates))]
-    directory = source if source.is_dir() else source.parent
-    shown = 0
-    issue_count = 0
-    for result in results:
-        issues = problems(result)
-        if not issues:
-            continue
-        issue_count += 1
-        if shown < 15:
-            path = Path(result.file)
-            label = path.relative_to(directory) if path.is_relative_to(directory) else path
-            lines.append(f"• {label}　{'；'.join(issues)}")
-            shown += 1
-    if issue_count:
-        lines.insert(1, f"\n{issue_count} 个文件有提示。详细记录见导出的 Excel。")
-    if issue_count > shown:
-        lines.append(f"……还有 {issue_count - shown} 个文件有提示。")
-    return _Batch(files, results, exclude_duplicates, "\n".join(lines))
-
-
-def _save_workbook(batch: _Batch, destination: Path) -> Path:
-    path = output_path(destination, batch.sources)
-    if path.suffix.lower() != ".xlsx":
-        raise ValueError("请选择以 .xlsx 结尾的文件名。")
-    with atomic_output(path) as stream:
-        write_invoices_xlsx(batch.results, stream, exclude_duplicates=batch.exclude_duplicates)
-    return path
-
-
-def main() -> int:
-    """Launch the desktop window, returning a CLI status if it cannot start."""
+def main(initial_path: str | Path | None = None) -> int:
+    """Open the desktop window, optionally with an OFD, ZIP, or folder selected."""
     if tk is None:
-        print("无法打开窗口。请安装带 Tkinter 的 Python，或继续使用 ofdkit 命令行。", file=sys.stderr)
+        print("无法打开窗口。请安装带 Tkinter 的 Python，或使用 ofdkit 命令行。", file=sys.stderr)
         return 2
     try:
         root = tk.Tk()
     except tk.TclError:
         print("无法打开窗口。请在桌面环境中运行，并确认 Python 支持 Tkinter。", file=sys.stderr)
         return 2
-    _Window(root)
+    window = _Window(root)
+    if initial_path is not None:
+        root.after_idle(lambda: window.open_path(Path(initial_path).expanduser()))
     root.mainloop()
     return 0
 
@@ -121,95 +69,163 @@ def main() -> int:
 class _Window:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.preview: _Preview | None = None
+        self.preview: Preview | None = None
         self.page_index = 0
-        self.batch: _Batch | None = None
+        self.recent_files: list[Path] = []
+        self.hits: list[TextHit] = []
+        self.batch: Batch | None = None
         self.source: Path | None = None
         self.source_is_folder = False
+        self.sort_column: BatchColumn | None = None
+        self.sort_reverse = False
+        self.filtered_rows: list[BatchRow] = []
+        self.batch_page = 0
         self.busy = False
         self.result_queue: queue.Queue[tuple[Callable[[Any], None], Any, Exception | None]] = queue.Queue()
 
         root.title("ofdkit · OFD 文件工具")
-        root.geometry("860x620")
-        root.minsize(650, 505)
+        root.geometry("995x730")
+        root.minsize(760, 570)
         root.protocol("WM_DELETE_WINDOW", self._close)
         self.heading_font = font.nametofont("TkDefaultFont").copy()
         self.heading_font.configure(size=19, weight="bold")
 
-        layout = ttk.Frame(root, padding=(20, 15, 20, 12))
+        layout = ttk.Frame(root, padding=(18, 12, 18, 10))
         layout.pack(fill="both", expand=True)
-        ttk.Label(layout, text="ofdkit  OFD 文件工具", font=self.heading_font).pack(anchor="w")
-        ttk.Label(layout, text="在本机提取 OFD 文字，或将多份发票汇总到 Excel。").pack(anchor="w", pady=(3, 12))
+        ttk.Label(layout, text="OFD 文件工具", font=self.heading_font).pack(anchor="w", pady=(0, 8))
 
-        tabs = ttk.Notebook(layout)
-        tabs.pack(fill="both", expand=True)
-        self._add_preview_tab(tabs)
-        self._add_batch_tab(tabs)
+        self.tabs = ttk.Notebook(layout)
+        self.tabs.pack(fill="both", expand=True)
+        self._add_preview_tab()
+        self._add_batch_tab()
 
         footer = ttk.Frame(layout)
-        footer.pack(fill="x", pady=(10, 0))
-        self.status = tk.StringVar(value="请选择文件开始。")
-        ttk.Label(footer, textvariable=self.status, wraplength=540).pack(side="left", fill="x", expand=True)
+        footer.pack(fill="x", pady=(8, 0))
+        self.status = tk.StringVar(value="打开 OFD，或用内置样例试用。")
+        ttk.Label(footer, textvariable=self.status, wraplength=650).pack(side="left", fill="x", expand=True)
         self.progress = ttk.Progressbar(footer, mode="indeterminate", length=86)
-        self.progress.pack(side="right", padx=(10, 0))
+        self.progress.pack(side="right", padx=(8, 0))
+        modifier = "Command" if root.tk.call("tk", "windowingsystem") == "aqua" else "Control"
+        root.bind(f"<{modifier}-o>", self._shortcut_open)
+        root.bind(f"<{modifier}-f>", self._shortcut_find)
+        root.bind(f"<{modifier}-s>", self._shortcut_save)
         self._sync_controls()
 
-    def _add_preview_tab(self, tabs: ttk.Notebook) -> None:
-        tab = ttk.Frame(tabs, padding=12)
-        tabs.add(tab, text="查看 OFD")
+    def _add_preview_tab(self) -> None:
+        tab = self.reader_tab = ttk.Frame(self.tabs, padding=10)
+        self.tabs.add(tab, text="查看 OFD")
         controls = ttk.Frame(tab)
-        controls.pack(fill="x", pady=(0, 8))
+        controls.pack(fill="x", pady=(0, 6))
         self.open_file = self._button(controls, "打开 OFD…", self._choose_document)
+        self.open_sample = self._button(controls, "试用样例", self._choose_sample)
+        self.recent_button = ttk.Menubutton(controls, text="本次打开")
+        self.recent_menu = tk.Menu(self.recent_button, tearoff=False)
+        self.recent_button.configure(menu=self.recent_menu)
+        self.recent_button.pack(side="left", padx=(0, 7))
         self.copy_text = self._button(controls, "复制本页", self._copy_page)
-        self.save_text = self._button(controls, "保存全文…", self._choose_text_destination)
+        self.save_text = self._button(controls, "保存文字…", self._choose_text_destination)
+        ttk.Label(controls, text="页码范围").pack(side="left", padx=(6, 4))
+        self.export_pages = tk.StringVar()
+        self.export_pages_entry = ttk.Entry(controls, textvariable=self.export_pages, width=10)
+        self.export_pages_entry.pack(side="left")
+        ttk.Label(controls, text="如 1,3-5，留空为全文").pack(side="left", padx=(5, 0))
 
-        self.document_name = tk.StringVar(value="打开一个 OFD 文件来查看提取的文字。")
-        ttk.Label(tab, textvariable=self.document_name, wraplength=570).pack(fill="x", pady=(0, 8))
-        self.preview_text = self._text_area(tab)
-        self._display(self.preview_text, "提取结果会按页显示在这里。")
+        self.document_name = tk.StringVar(value="尚未打开文件")
+        ttk.Label(tab, textvariable=self.document_name, wraplength=710).pack(anchor="w", pady=(0, 6))
+
+        find = ttk.Frame(tab)
+        find.pack(fill="x", pady=(0, 6))
+        ttk.Label(find, text="关键词").pack(side="left", padx=(0, 5))
+        self.search_query = tk.StringVar()
+        self.search_entry = ttk.Entry(find, textvariable=self.search_query, width=24)
+        self.search_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.search_entry.bind("<Return>", self._search_enter)
+        self.search_case = tk.BooleanVar()
+        self.case_toggle = ttk.Checkbutton(find, text="区分大小写", variable=self.search_case)
+        self.case_toggle.pack(side="left", padx=(0, 6))
+        self.search_button = self._button(find, "查找", self._start_search)
+        self.clear_search = self._button(find, "清除结果", self._clear_hits)
+
+        self.preview_text = self._text_area(tab, height=6, expand=True)
+        self.preview_text.tag_configure("match", background="#ffe69c", foreground="#171717")
+        self._display(self.preview_text, "打开 OFD 后，提取出的文字会按页显示。")
 
         pages = ttk.Frame(tab)
-        pages.pack(fill="x", pady=(9, 0))
+        pages.pack(fill="x", pady=(6, 0))
         self.previous_page = self._button(pages, "上一页", lambda: self._change_page(-1))
         self.next_page = self._button(pages, "下一页", lambda: self._change_page(1))
-        self.page_label = tk.StringVar()
-        ttk.Label(pages, textvariable=self.page_label).pack(side="left", padx=(4, 0))
+        self.page_label = tk.StringVar(value="0 页")
+        ttk.Label(pages, textvariable=self.page_label, width=14).pack(side="left", padx=(2, 5))
+        self.jump_number = tk.StringVar()
+        self.jump_entry = ttk.Entry(pages, textvariable=self.jump_number, width=5)
+        self.jump_entry.pack(side="left", padx=(0, 5))
+        self.jump_entry.bind("<Return>", self._jump_enter)
+        self.jump_button = self._button(pages, "跳到页码", self._jump_to_page)
 
-    def _add_batch_tab(self, tabs: ttk.Notebook) -> None:
-        tab = ttk.Frame(tabs, padding=12)
-        tabs.add(tab, text="批量导出 Excel")
+        self.search_results = ttk.LabelFrame(tab, text="查找结果", padding=5)
+        self.hit_table = self._table(self.search_results, (("page", "页", 60), ("line", "行", 60), ("snippet", "附近文字", 660)), height=4)
+        self.hit_table.bind("<<TreeviewSelect>>", self._select_hit)
+
+    def _add_batch_tab(self) -> None:
+        tab = self.batch_tab = ttk.Frame(self.tabs, padding=10)
+        self.tabs.add(tab, text="批量复核")
         selectors = ttk.Frame(tab)
-        selectors.pack(fill="x", pady=(0, 6))
+        selectors.pack(fill="x", pady=(0, 5))
         self.select_folder = self._button(selectors, "选择文件夹…", lambda: self._choose_source(is_folder=True))
         self.select_zip = self._button(selectors, "选择 ZIP…", lambda: self._choose_source(is_folder=False))
-        self.batch_source = tk.StringVar(value="请先选择包含 OFD 文件的文件夹或 ZIP 压缩包。")
-        ttk.Label(tab, textvariable=self.batch_source, wraplength=570).pack(fill="x", pady=(0, 7))
+        self.batch_source = tk.StringVar(value="尚未选择文件夹或 ZIP")
+        ttk.Label(selectors, textvariable=self.batch_source, wraplength=560).pack(side="left", padx=(3, 0))
 
         options = ttk.Frame(tab)
-        options.pack(fill="x", pady=(0, 6))
-        self.recursive = tk.BooleanVar(value=False)
+        options.pack(fill="x", pady=(0, 5))
+        self.recursive = tk.BooleanVar()
         self.recursion_toggle = ttk.Checkbutton(options, text="包含子文件夹", variable=self.recursive)
-        self.recursion_toggle.pack(side="left", padx=(0, 15))
-        self.exclude_duplicates = tk.BooleanVar(value=False)
-        self.duplicate_toggle = ttk.Checkbutton(options, text="合计时排除重复发票", variable=self.exclude_duplicates)
-        self.duplicate_toggle.pack(side="left")
-
-        buyer_row = ttk.Frame(tab)
-        buyer_row.pack(fill="x", pady=(0, 8))
-        ttk.Label(buyer_row, text="核对购买方（选填）").pack(side="left", padx=(0, 6))
+        self.recursion_toggle.pack(side="left", padx=(0, 10))
+        self.exclude_duplicates = tk.BooleanVar()
+        self.duplicate_toggle = ttk.Checkbutton(options, text="合计时排除一致的重复发票", variable=self.exclude_duplicates)
+        self.duplicate_toggle.pack(side="left", padx=(0, 10))
+        ttk.Label(options, text="核对购买方").pack(side="left", padx=(0, 5))
         self.buyer = tk.StringVar()
-        self.buyer_entry = ttk.Entry(buyer_row, textvariable=self.buyer, width=25)
+        self.buyer_entry = ttk.Entry(options, textvariable=self.buyer, width=20)
         self.buyer_entry.pack(side="left", fill="x", expand=True)
-        ttk.Label(buyer_row, text="公司全名或税号").pack(side="left", padx=(7, 0))
+        ttk.Label(options, text="公司全名或税号（选填）").pack(side="left", padx=(6, 0))
 
         actions = ttk.Frame(tab)
-        actions.pack(fill="x", pady=(0, 8))
+        actions.pack(fill="x", pady=(0, 5))
         self.check_batch = self._button(actions, "检查文件", self._start_scan)
-        self.save_workbook = self._button(actions, "保存 Excel…", self._choose_workbook_destination)
-        self.review_text = self._text_area(tab)
-        self._display(self.review_text, "先检查文件，再查看识别结果和提示。")
+        self.export_all = self._button(actions, "导出全部…", self._choose_batch_destination)
+        self.export_filtered = self._button(actions, "导出筛选结果…", lambda: self._choose_batch_destination(filtered=True))
+        self.show_summary = self._button(actions, "查看整批合计", self._show_batch_summary)
+
+        filters = ttk.Frame(tab)
+        filters.pack(fill="x", pady=(0, 5))
+        ttk.Label(filters, text="筛选状态").pack(side="left", padx=(0, 5))
+        self.filter_status = tk.StringVar(value=FILTER_CHOICES[0])
+        self.filter_combo = ttk.Combobox(filters, textvariable=self.filter_status, values=FILTER_CHOICES, state="readonly", width=12)
+        self.filter_combo.pack(side="left", padx=(0, 9))
+        ttk.Label(filters, text="筛选关键词").pack(side="left", padx=(0, 5))
+        self.filter_query = tk.StringVar()
+        self.filter_entry = ttk.Entry(filters, textvariable=self.filter_query)
+        self.filter_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.clear_filters = self._button(filters, "清除筛选", self._reset_filters)
+
+        self.batch_table = self._table(tab, _BATCH_COLUMNS, height=7, horizontal=True)
+        self.batch_table.bind("<<TreeviewSelect>>", self._show_selected_row)
+        self._update_sort_headings()
+        nav = ttk.Frame(tab)
+        nav.pack(fill="x", pady=(6, 4))
+        self.previous_batch = self._button(nav, "上一组", lambda: self._change_batch_page(-1))
+        self.next_batch = self._button(nav, "下一组", lambda: self._change_batch_page(1))
+        self.batch_count = tk.StringVar(value="检查后可查看记录")
+        ttk.Label(nav, textvariable=self.batch_count).pack(side="left", padx=(5, 0))
+        self.row_detail = self._text_area(tab, height=4)
+        self._display(self.row_detail, "选中一行可查看来源、金额和提醒。")
+
+        self._filter_timer: str | None = None
         for option in (self.recursive, self.buyer, self.exclude_duplicates):
             option.trace_add("write", self._clear_batch)
+        for option in (self.filter_status, self.filter_query):
+            option.trace_add("write", self._schedule_filter)
 
     @staticmethod
     def _button(parent: ttk.Frame, text: str, command: Callable[[], None]) -> ttk.Button:
@@ -218,10 +234,31 @@ class _Window:
         return button
 
     @staticmethod
-    def _text_area(parent: ttk.Frame) -> ScrolledText:
-        area = ScrolledText(parent, height=6, wrap="word", padx=12, pady=9, font="TkTextFont")
-        area.pack(fill="both", expand=True)
+    def _text_area(parent: ttk.Frame, *, height: int, expand: bool = False) -> ScrolledText:
+        area = ScrolledText(parent, height=height, wrap="word", padx=8, pady=5, font="TkTextFont")
+        area.pack(fill="both" if expand else "x", expand=expand)
         return area
+
+    @staticmethod
+    def _table(parent: ttk.Frame, columns: tuple, *, height: int, horizontal: bool = False) -> ttk.Treeview:
+        frame = ttk.Frame(parent)
+        frame.pack(fill="both", expand=horizontal)
+        table = ttk.Treeview(frame, columns=[column for column, _, _ in columns], show="headings", height=height, selectmode="browse")
+        for column, label, width in columns:
+            table.heading(column, text=label)
+            table.column(column, width=width, minwidth=width, stretch=column in ("file", "snippet"),
+                         anchor="e" if column == "amount" else "w")
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=table.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        table.configure(yscrollcommand=scrollbar.set)
+        if horizontal:
+            xbar = ttk.Scrollbar(frame, orient="horizontal", command=table.xview)
+            xbar.grid(row=1, column=0, sticky="ew")
+            table.configure(xscrollcommand=xbar.set)
+        table.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        return table
 
     @staticmethod
     def _display(area: ScrolledText, text: str) -> None:
@@ -230,42 +267,126 @@ class _Window:
         area.insert("1.0", text)
         area.configure(state="disabled")
 
+    def _shortcut_open(self, _event: tk.Event) -> str:
+        self._choose_document()
+        return "break"
+
+    def _shortcut_find(self, _event: tk.Event) -> str:
+        if not self.busy:
+            widget = self.filter_entry if self.tabs.select() == str(self.batch_tab) else self.search_entry
+            widget.focus_set()
+        return "break"
+
+    def _shortcut_save(self, _event: tk.Event) -> str:
+        if self.tabs.select() == str(self.batch_tab):
+            self._choose_batch_destination()
+        else:
+            self._choose_text_destination()
+        return "break"
+
+    def open_path(self, source: Path) -> None:
+        if self.busy:
+            return
+        if source.is_dir() or (source.is_file() and source.suffix.lower() == ".zip"):
+            self.tabs.select(self.batch_tab)
+            self._set_batch_source(source)
+        elif source.is_file() and source.suffix.lower() == ".ofd":
+            self.tabs.select(self.reader_tab)
+            self._start("正在提取文字…", lambda: read_preview(source), self._preview_ready)
+        else:
+            self.status.set("找不到可打开的 OFD、ZIP 或文件夹，请重新选择。")
+
     def _choose_document(self) -> None:
+        if self.busy:
+            return
         name = filedialog.askopenfilename(
-            parent=self.root, title="打开 OFD", filetypes=[("OFD 文件", ("*.ofd", "*.OFD")), ("所有文件", "*")],
+            parent=self.root, title="打开 OFD", filetypes=[("OFD 文件", ("*.ofd", "*.OFD"))],
+            initialdir=str(self.recent_files[0].parent) if self.recent_files else None,
         )
         if name:
-            source = Path(name)
-            self._start("正在提取文字…", lambda: _read_preview(source), self._preview_ready)
+            self.open_path(Path(name))
 
-    def _preview_ready(self, preview: _Preview) -> None:
+    def _choose_sample(self) -> None:
+        self._start("正在打开内置样例…", sample_preview, self._preview_ready)
+
+    def _preview_ready(self, preview: Preview) -> None:
         self.preview = preview
         self.page_index = 0
-        self.document_name.set(preview.source.name)
+        self.export_pages.set("")
+        self.search_query.set("")
+        self._clear_hits()
+        if preview.source:
+            self._remember(preview.source)
+        self.document_name.set(preview.source.name if preview.source else "内置普通文档样例")
         self._render_page()
         notice = f"，发现 {preview.warning_count} 处读取提示" if preview.warning_count else ""
         self.status.set(f"已读取 {len(preview.pages)} 页{notice}。")
 
-    def _render_page(self) -> None:
+    def _remember(self, path: Path) -> None:
+        self.recent_files = [path, *(item for item in self.recent_files if item != path)][:_RECENT_LIMIT]
+        self.recent_menu.delete(0, "end")
+        for item in self.recent_files:
+            label = str(item)
+            if len(label) > 75:
+                label = "…" + label[-74:]
+            self.recent_menu.add_command(label=label, command=lambda item=item: self.open_path(item))
+
+    def _render_page(self, hit: TextHit | None = None) -> None:
         assert self.preview is not None
         pages = self.preview.pages
         if not pages:
-            self._display(self.preview_text, "这个 OFD 文件没有可读取的页面。")
+            self._display(self.preview_text, "这个 OFD 没有可读取的页面。")
             self.page_label.set("0 页")
-        else:
-            content = pages[self.page_index]
-            shown = content[:250_000]
-            if len(shown) < len(content):
-                shown += "\n\n……本页文字较长，使用“保存全文”可保留全部内容。"
-            empty = "本页没有可提取的文字，可能是扫描页，也可能未能读取。"
-            self._display(self.preview_text, shown or empty)
-            self.page_label.set(f"第 {self.page_index + 1} / {len(pages)} 页")
+            self.jump_number.set("")
+            return
+        content = pages[self.page_index]
+        shown = content[:_PREVIEW_CHARS]
+        display = shown
+        if len(shown) < len(content):
+            display += "\n\n……本页文字较长，可保存完整文字。"
+        if not display:
+            display = "本页未能读取。" if self.page_index + 1 in self.preview.unreadable_pages else "本页没有可提取的文字，可能是扫描页。"
+        self._display(self.preview_text, display)
+        self.page_label.set(f"第 {self.page_index + 1} / {len(pages)} 页")
+        self.jump_number.set(str(self.page_index + 1))
+        if hit is not None:
+            lines = shown.split("\n")
+            if hit.line <= len(lines) and hit.end <= len(lines[hit.line - 1]):
+                line = lines[hit.line - 1]
+                # Tk 8.6 on Windows counts supplementary characters as two units.
+                start = self.root.tk.call("string", "length", line[:hit.start])
+                end = self.root.tk.call("string", "length", line[:hit.end])
+                self.preview_text.tag_add("match", f"{hit.line}.{start}", f"{hit.line}.{end}")
+                self.preview_text.see(f"{hit.line}.{start}")
+            else:
+                self.status.set("这里超出本页的预览长度，请查看查找结果中的附近文字。")
         self._sync_controls()
 
     def _change_page(self, change: int) -> None:
         if self.preview and 0 <= self.page_index + change < len(self.preview.pages):
             self.page_index += change
+            self._clear_hit_selection()
             self._render_page()
+
+    def _jump_enter(self, _event: tk.Event) -> str:
+        self._jump_to_page()
+        return "break"
+
+    def _jump_to_page(self) -> None:
+        if self.busy or not self.preview or not self.preview.pages:
+            return
+        value = self.jump_number.get().strip()
+        if not (value.isascii() and value.isdecimal()):
+            self.status.set("请输入一个页码，例如 3。")
+            return
+        try:
+            number, = parse_page_range(value, len(self.preview.pages))
+        except ValueError as error:
+            self.status.set(str(error))
+            return
+        self.page_index = number - 1
+        self._clear_hit_selection()
+        self._render_page()
 
     def _copy_page(self) -> None:
         if self.preview and self.preview.pages:
@@ -275,63 +396,210 @@ class _Window:
 
     def _choose_text_destination(self) -> None:
         preview = self.preview
-        if preview is None:
+        if self.busy or preview is None or not preview.pages:
             return
+        page_spec = self.export_pages.get().strip()
+        if page_spec:
+            try:
+                parse_page_range(page_spec, len(preview.pages))
+            except ValueError as error:
+                self.status.set(str(error))
+                self.export_pages_entry.focus_set()
+                return
         name = filedialog.asksaveasfilename(
-            parent=self.root, title="保存全文", defaultextension=".txt", filetypes=[("文本文件", "*.txt")],
-            initialfile=f"{preview.source.stem}.txt",
+            parent=self.root, title="保存 OFD 文字", defaultextension=".txt",
+            filetypes=[("文本文件", "*.txt"), ("Markdown 文件", "*.md")],
+            initialfile=preview.source.stem if preview.source else "样例文字",
         )
         if name:
-            self._start("正在保存文字…", lambda: _save_text(preview, Path(name)), self._saved)
+            self._start("正在保存文字…", lambda: save_text(preview, Path(name), page_spec), self._saved)
+
+    def _search_enter(self, _event: tk.Event) -> str:
+        self._start_search()
+        return "break"
+
+    def _start_search(self) -> None:
+        preview = self.preview
+        if self.busy or not preview or not preview.pages:
+            return
+        query = self.search_query.get().strip()
+        if not query or len(query) > MAX_QUERY_LENGTH:
+            self.status.set(f"请输入 1 到 {MAX_QUERY_LENGTH} 个字符的关键词。")
+            return
+        case_sensitive = self.search_case.get()
+        self._start("正在查找…", lambda: find_preview(preview, query, case_sensitive=case_sensitive), self._search_done)
+
+    def _clear_hit_selection(self) -> None:
+        selected = self.hit_table.selection()
+        if selected:
+            self.hit_table.selection_remove(*selected)
+
+    def _clear_hits(self) -> None:
+        self.hits = []
+        self.hit_table.delete(*self.hit_table.get_children())
+        self.search_results.pack_forget()
+        self.preview_text.tag_remove("match", "1.0", "end")
+        self._sync_controls()
+
+    def _search_done(self, found: tuple[list[TextHit], bool]) -> None:
+        self._clear_hits()
+        self.hits, truncated = found
+        if not self.hits:
+            self.status.set("没有找到匹配文字。")
+            return
+        for index, hit in enumerate(self.hits):
+            self.hit_table.insert("", "end", iid=str(index), values=(hit.page, hit.line, hit.snippet))
+        self.search_results.pack(fill="x", pady=(7, 0))
+        self.status.set(f"找到 {len(self.hits)} 处{'，还有更多结果' if truncated else ''}。选中一条可跳到对应页。")
+
+    def _select_hit(self, _event: tk.Event) -> None:
+        selected = self.hit_table.selection()
+        if self.busy or not selected or not self.hits:
+            return
+        hit = self.hits[int(selected[0])]
+        self.page_index = hit.page - 1
+        self._render_page(hit)
 
     def _choose_source(self, *, is_folder: bool) -> None:
         if is_folder:
             name = filedialog.askdirectory(parent=self.root, title="选择 OFD 文件夹", mustexist=True)
         else:
-            name = filedialog.askopenfilename(
-                parent=self.root, title="选择 ZIP", filetypes=[("ZIP 压缩包", ("*.zip", "*.ZIP"))],
-            )
+            name = filedialog.askopenfilename(parent=self.root, title="选择 ZIP", filetypes=[("ZIP 压缩包", ("*.zip", "*.ZIP"))])
         if name:
-            self.source = Path(name)
-            self.source_is_folder = is_folder
-            self.batch_source.set(str(self.source))
-            self._clear_batch()
+            self._set_batch_source(Path(name))
+
+    def _set_batch_source(self, name: Path) -> None:
+        self.source = name
+        self.source_is_folder = name.is_dir()
+        self.batch_source.set(str(name))
+        self._clear_batch()
+        self.status.set("可以检查文件，或先选择核对选项。")
 
     def _clear_batch(self, *_: str) -> None:
         self.batch = None
-        self._display(self.review_text, "点击“检查文件”，查看这次识别的结果和提示。")
+        self._apply_filter()
         self._sync_controls()
 
     def _start_scan(self) -> None:
         source = self.source
-        if source is None:
+        if self.busy or source is None:
             return
         recursive = self.source_is_folder and self.recursive.get()
         buyer = self.buyer.get().strip()
         exclude_duplicates = self.exclude_duplicates.get()
         self._clear_batch()
-        self._start("正在检查文件…", lambda: _scan(source, recursive, buyer, exclude_duplicates), self._batch_ready)
+        self._start("正在检查文件…", lambda: scan_batch(source, recursive, buyer, exclude_duplicates), self._batch_ready)
 
-    def _batch_ready(self, batch: _Batch) -> None:
+    def _batch_ready(self, batch: Batch) -> None:
         self.batch = batch
-        self._display(self.review_text, batch.review)
-        self.status.set("检查完成，可以保存 Excel。")
+        self._apply_filter()
+        self.status.set(f"检查完成，共 {len(batch.rows)} 条记录。可筛选、查看合计或导出。")
 
-    def _choose_workbook_destination(self) -> None:
+    def _reset_filters(self) -> None:
+        self.filter_status.set(FILTER_CHOICES[0])
+        self.filter_query.set("")
+
+    def _schedule_filter(self, *_: str) -> None:
+        if self._filter_timer is not None:
+            self.root.after_cancel(self._filter_timer)
+        self._filter_timer = self.root.after(120, self._apply_filter)
+
+    def _apply_filter(self) -> None:
+        if self._filter_timer is not None:
+            self.root.after_cancel(self._filter_timer)
+            self._filter_timer = None
+        self.filtered_rows = select_batch_rows(
+            self.batch.rows if self.batch else (), status=self.filter_status.get(), query=self.filter_query.get(),
+            sort=self.sort_column, reverse=self.sort_reverse,
+        )
+        self.batch_page = 0
+        self._render_batch_page()
+
+    def _update_sort_headings(self) -> None:
+        for column, label, _ in _BATCH_COLUMNS:
+            indicator = " ↓" if self.sort_reverse else " ↑"
+            self.batch_table.heading(column, text=label + (indicator if self.sort_column == column else ""),
+                                     command=lambda column=column: self._sort_batch(column))
+
+    def _sort_batch(self, column: BatchColumn) -> None:
+        if self.busy:
+            return
+        self.sort_reverse = self.sort_column == column and not self.sort_reverse
+        self.sort_column = column
+        self._update_sort_headings()
+        self._apply_filter()
+
+    def _change_batch_page(self, delta: int) -> None:
+        page = self.batch_page + delta
+        if 0 <= page and page * _BATCH_PAGE_SIZE < len(self.filtered_rows):
+            self.batch_page = page
+            self._render_batch_page()
+
+    def _render_batch_page(self) -> None:
+        self.batch_table.delete(*self.batch_table.get_children())
+        start = self.batch_page * _BATCH_PAGE_SIZE
+        visible = self.filtered_rows[start:start + _BATCH_PAGE_SIZE]
+        for index, row in enumerate(visible, start=start):
+            self.batch_table.insert("", "end", iid=str(index), values=(row.label, row.date, row.number, row.seller, row.total, row.file))
+        self.batch_table.yview_moveto(0)
+        if self.batch is None:
+            self.batch_count.set("检查后可查看记录")
+        elif not visible:
+            self.batch_count.set(f"共 {len(self.batch.rows)} 条，未找到符合筛选条件的记录。")
+        else:
+            self.batch_count.set(f"共 {len(self.batch.rows)} 条，匹配 {len(self.filtered_rows)} 条，显示第 {start + 1}–{start + len(visible)} 条。")
+        self._display(self.row_detail, "选中一行可查看来源、金额和提醒。")
+        self._sync_controls()
+
+    def _show_selected_row(self, _event: tk.Event) -> None:
+        selected = self.batch_table.selection()
+        if not selected:
+            return
+        row = self.filtered_rows[int(selected[0])]
+        invoice = row.result.invoice
+        lines = [f"文件  {row.result.file}"]
+        if invoice is not None:
+            lines.extend((f"发票号码  {row.number or '缺少'}    开票日期  {row.date or '缺少'}",
+                          f"购买方  {row.buyer or '缺少'}    销售方  {row.seller or '缺少'}",
+                          f"金额  {invoice.amount_without_tax or '缺少'}    税额  {invoice.tax_amount or '缺少'}    价税合计  {row.total or '缺少'}"))
+        lines.extend("• " + message for message in (row.messages or ("无提醒",)))
+        self._display(self.row_detail, "\n".join(lines))
+
+    def _show_batch_summary(self) -> None:
+        if self.batch is None:
+            return
+        summary = tk.Toplevel(self.root)
+        summary.title("整批合计")
+        summary.transient(self.root)
+        summary.geometry("650x360")
+        content = ttk.Frame(summary, padding=10)
+        content.pack(fill="both", expand=True)
+        self._display(self._text_area(content, height=9, expand=True), self.batch.review)
+        ttk.Button(content, text="关闭", command=summary.destroy).pack(anchor="e", pady=(7, 0))
+
+    def _choose_batch_destination(self, *, filtered: bool = False) -> None:
         batch = self.batch
-        if batch is None:
+        if self.busy or batch is None:
+            return
+        if self._filter_timer is not None:
+            self._apply_filter()
+        rows = tuple(self.filtered_rows) if filtered else None
+        if rows == ():
+            self.status.set("当前没有可以导出的记录。")
             return
         name = filedialog.asksaveasfilename(
-            parent=self.root, title="保存 Excel", defaultextension=".xlsx", initialfile="发票汇总.xlsx",
-            filetypes=[("Excel 工作簿", "*.xlsx")],
+            parent=self.root, title="导出筛选结果" if filtered else "导出全部记录", defaultextension=".xlsx",
+            initialfile="筛选结果" if filtered else "发票汇总", filetypes=[("Excel 工作簿", "*.xlsx"), ("CSV 文件", "*.csv")],
         )
         if name:
-            self._start("正在保存 Excel…", lambda: _save_workbook(batch, Path(name)), self._saved)
+            self._start("正在导出…", lambda: save_batch(batch, Path(name), rows), self._saved)
 
     def _saved(self, path: Path) -> None:
         self.status.set(f"已保存到 {path}")
 
     def _start(self, status: str, job: Callable[[], Any], receive: Callable[[Any], None]) -> None:
+        if self.busy:
+            return
         self.busy = True
         self.status.set(status)
         self.progress.start(12)
@@ -366,19 +634,22 @@ class _Window:
     def _sync_controls(self) -> None:
         pages = self.preview.pages if self.preview else ()
         active = not self.busy
+        reader = active and bool(pages)
+        batch = active and self.batch is not None
         states = (
-            (self.open_file, active),
-            (self.previous_page, active and self.page_index > 0),
-            (self.next_page, active and self.page_index + 1 < len(pages)),
-            (self.copy_text, active and bool(pages and pages[self.page_index])),
-            (self.save_text, active and any(pages)),
-            (self.select_folder, active),
-            (self.select_zip, active),
-            (self.recursion_toggle, active and self.source_is_folder),
-            (self.duplicate_toggle, active),
-            (self.buyer_entry, active),
-            (self.check_batch, active and self.source is not None),
-            (self.save_workbook, active and self.batch is not None),
+            (self.open_file, active), (self.open_sample, active), (self.recent_button, active and bool(self.recent_files)),
+            (self.previous_page, reader and self.page_index > 0),
+            (self.next_page, reader and self.page_index + 1 < len(pages)),
+            (self.copy_text, reader and bool(pages[self.page_index])), (self.save_text, reader),
+            (self.export_pages_entry, reader), (self.jump_entry, reader), (self.jump_button, reader),
+            (self.search_entry, reader), (self.search_button, reader), (self.clear_search, reader and bool(self.hits)),
+            (self.case_toggle, reader),
+            (self.select_folder, active), (self.select_zip, active), (self.recursion_toggle, active and self.source_is_folder),
+            (self.duplicate_toggle, active), (self.buyer_entry, active), (self.check_batch, active and self.source is not None),
+            (self.export_all, batch), (self.export_filtered, batch and bool(self.filtered_rows)), (self.show_summary, batch),
+            (self.filter_combo, batch), (self.filter_entry, batch), (self.clear_filters, batch),
+            (self.previous_batch, batch and self.batch_page > 0),
+            (self.next_batch, batch and (self.batch_page + 1) * _BATCH_PAGE_SIZE < len(self.filtered_rows)),
         )
         for widget, enabled in states:
             widget.state(["!disabled" if enabled else "disabled"])

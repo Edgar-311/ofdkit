@@ -80,6 +80,12 @@ anything public or irreversible; otherwise make sensible decisions and report th
 - CLI export paths must never replace input documents, including path aliases and
   hard links. Exports cannot write `.ofd` files. First-run help is in
   `docs/quickstart.zh-CN.md`; keep its commands consistent with the CLI.
+- Search, review and text bundling share bounded, read-only ZIP handling in
+  `_sources.py`. ZIP member names are labels, never paths to extract. All MCP file
+  access must retain `PathGuard`, including files found in searches and reviews.
+- `demo` and `doctor` use the documented CC0 sample in `src/ofdkit/samples/` and
+  do not contact external services. The Windows packaging workflow checks that
+  the frozen desktop executable can open Tk and read that sample before archiving.
 
 ## Commits
 

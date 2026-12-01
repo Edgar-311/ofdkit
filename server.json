@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Edgar-311/ofdkit",
   "title": "ofdkit",
-  "description": "Read OFD files and Chinese e-invoices (数电票): text, invoice fields, folder totals. Read-only.",
+  "description": "Read OFD text and Chinese e-invoices, find text, and review extracted invoice data locally.",
   "repository": {
     "url": "https://github.com/Edgar-311/ofdkit",
     "source": "github"

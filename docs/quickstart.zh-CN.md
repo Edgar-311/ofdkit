@@ -2,6 +2,12 @@
 
 本指南以 Windows 为例，目标是先读懂一份文件，再把一个文件夹汇总成 Excel。文件在本机处理，核心功能不需要账号或 AI 服务。
 
+## 便携版，解压后双击运行
+
+使用 64 位 x86 Windows 时，可以在 [GitHub 的发布页](https://github.com/Edgar-311/ofdkit/releases/latest) 下载 `ofdkit-*-windows-x64.zip`。将 ZIP 完整解压，再双击文件夹里的 `ofdkit.exe`。保留同一目录下的 `_internal` 文件夹。点击“试用样例”可以先看一份三页的普通文档。
+
+便携版适合用鼠标查看文字和导出报表。命令行、Python 库和 AI 接入按下面的方式安装。便携 ZIP 提供 `.sha256` 校验文件，Windows 可用 `Get-FileHash .\下载的文件.zip -Algorithm SHA256` 对照结果。
+
 ## 安装并确认能运行
 
 从 [Python 官网](https://www.python.org/downloads/) 安装 Python 3.10 或更新版本。Windows 官方安装和命令说明见 [Python 文档](https://docs.python.org/3/using/windows.html)。安装后重新打开“终端”或 PowerShell。
@@ -27,13 +33,15 @@ py -m ofdkit --version
 
 安装后在终端运行 `py -m ofdkit gui`。窗口打开后可以用鼠标操作。
 
-1. 在“查看 OFD”中选择一份文件，逐页查看文字、复制或保存。
-2. 在“批量导出 Excel”中选择文件夹或 ZIP，按需勾选子文件夹，点击“检查文件”查看结果，再点击“保存 Excel”。
+1. 在“查看 OFD”中选择一份文件，逐页查看、搜索、跳页、复制或保存选定页。
+2. 在“批量复核”中选择文件夹或 ZIP，按需勾选子文件夹，点击“检查文件”查看结果。可按问题或文字筛选，再把全部或当前结果导出。
 3. 如果同一张发票有多份，可以选择合计时排除一致的重复记录。Excel 仍保留每一行，信息不一致或金额不全的同号记录需要人工核对。
 
-如果桌面窗口提示缺少 Tk，运行 `py -m tkinter` 检查当前 Python 是否支持窗口。可以继续使用下面的命令行方法。
+如果桌面窗口启动失败，运行 `py -m ofdkit doctor --check-window`，可以一起查看窗口支持、可选功能和内置文件能否正常读取。也可以继续使用下面的命令行方法。更多操作见[桌面指南](desktop.zh-CN.md)。
 
 ## 先读一个普通样例
+
+运行 `py -m ofdkit demo` 可直接读取随安装包提供的三页样例，加 `--gui` 可在窗口打开。这个步骤可以离线完成。
 
 没有合适的测试文件时，可以下载公开的 [hello.ofd 普通文档样例](https://github.com/Edgar-311/ofd-samples/raw/refs/heads/main/samples/hello.ofd)。它是合成测试文档，不是真实发票。
 
@@ -75,6 +83,8 @@ py -m ofdkit batch "C:\报销\发票" -r -o "发票汇总.xlsx"
 ```
 
 如果要让内容一致的重复发票在合计里只算一次，加 `--exclude-duplicates`。全部记录仍会导出。同号但关键信息不一致或金额不全的记录仍计入合计，请查看提醒并核对。这时 Excel 显示整表合计，筛选时合计数不变。
+
+要专门看哪些文件需要人工核对，用 `py -m ofdkit review "C:\报销\发票" --only-issues -o "复核.xlsx"`。请参考[发票复核指南](invoice-review.zh-CN.md)。
 
 ## 常见问题
 

@@ -9,6 +9,9 @@ permissions:
   contents: read
 
 jobs:
+  windows-portable:
+    uses: ./.github/workflows/windows-portable.yml
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:

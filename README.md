@@ -11,6 +11,8 @@ A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese 
 
 ## 能做什么 / What it does
 
+- Windows x64 用户可下载便携包，解压后双击运行。桌面窗口可搜索文字、跳页、选页保存，并筛选批量结果。
+  Windows x64 users can extract and launch the portable app. Search text, jump to pages, save selected pages, and filter batch results.
 - 用桌面窗口选 OFD 文件、逐页读文字，或把发票文件夹和 ZIP 导出到 Excel。文件在本机处理。
   Open OFD text page by page or export invoices from a folder or ZIP in a local desktop window.
 - 看发票：一条命令显示发票号码、日期、购买方、销售方、金额和明细。
@@ -21,12 +23,19 @@ A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese 
   For reimbursement: check that invoices are made out to the right buyer, and rename invoice files after their contents, with a preview and an undo.
 - 按阅读顺序提取文字，包括模板和复合对象里的文字。
   Text in reading order, including text in templates and composite objects.
+- 跨文件搜索关键词，导出逐页 JSON 和文字坐标，或把一批 OFD 保存成一个文字 ZIP。
+  Search across files, export page data and positioned text runs, or bundle a batch of text exports in a ZIP.
+- 按日期、购销方和问题筛选发票，检查金额与明细的一致性，导出单独的复核表。
+  Filter invoice review by date, party and issue, check extracted amounts, and export a review workbook.
 - 给程序和 AI 用：发票字段输出 JSON，提供 MCP 服务器、Agent Skill 和 MarkItDown 插件。
   For programs and AI: invoice fields as JSON, an MCP server, an Agent Skill and a MarkItDown plugin.
 - 只用 Python 标准库，没有任何第三方依赖；能读很多不规范的文件（路径写法不对、编码不对、XML 前缀错误等）。
   Standard library only, no dependencies; reads many non-conforming files (bad paths, encodings, XML prefixes).
 
 ## 快速上手 / Quick start
+
+Windows x64 可在 [GitHub 发布页](https://github.com/Edgar-311/ofdkit/releases/latest) 下载 `ofdkit-*-windows-x64.zip`。完整解压后双击 `ofdkit.exe`，然后点“试用样例”开始。命令行、Python 库和 AI 接入可按下面的方法安装。
+On Windows x64, download the portable ZIP, extract it, and open `ofdkit.exe`. Use the Python package for the CLI, library and AI integrations.
 
 第一次用命令行？先看 [Windows 新手指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/quickstart.zh-CN.md)：包含普通测试样例、带空格的路径写法、Excel 输出位置和常见报错处理。
 New to the command line? The [Windows beginner guide (Chinese)](https://github.com/Edgar-311/ofdkit/blob/main/docs/quickstart.zh-CN.md) includes a synthetic sample and troubleshooting.
@@ -44,8 +53,10 @@ New to the command line? The [Windows beginner guide (Chinese)](https://github.c
    如果 Windows 上 `python` 不可用而 `py` 可用，把上述 `python` 换成 `py`；macOS / Linux 通常使用 `python3`。下文的 `ofdkit` 命令也可以写成 `python -m ofdkit`，使用与安装时相同的 Python。
    Use the same Python to install and run. `python -m ofdkit` also works when the `ofdkit` command is not on PATH.
 
-   想用鼠标操作？运行 `python -m ofdkit gui`。在“查看 OFD”选文件，或在“批量导出 Excel”选文件夹或 ZIP。桌面窗口需要 Python 的 Tk 支持，可用 `python -m tkinter` 检查。
+   想用鼠标操作？运行 `python -m ofdkit gui`。在“查看 OFD”选文件，或在“批量复核”选文件夹或 ZIP。桌面窗口需要 Python 的 Tk 支持，可用 `python -m tkinter` 检查。[桌面使用指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md)
    Run `python -m ofdkit gui` to open the desktop window. Use `python -m tkinter` to check Tk support.
+   用 `python -m ofdkit demo --gui` 打开内置的三页样例，或用 `python -m ofdkit doctor --check-window` 检查安装和图形窗口。
+   Use `python -m ofdkit demo --gui` for an offline demo or `python -m ofdkit doctor --check-window` to test the installation and GUI.
 
 3. 看一张发票（把文件拖进命令行窗口就能填上路径）：
    Show an invoice (drag the file into the terminal window to type its path):
@@ -118,7 +129,19 @@ ofdkit invoice 发票.ofd                      # 发票字段（JSON）/ invoice
 ofdkit info 文件.ofd                         # 页数、作者等信息 / pages and metadata
 ofdkit describe 文件.ofd -o 结构.json         # 打码的结构，用于报告问题 / masked structure for bug reports
 ofdkit gui                                  # 打开桌面窗口 / open the desktop window
+ofdkit search "付款条件" 文件夹 -r              # 跨文件查文字，显示页码和上下文
+ofdkit pages 文件.ofd --pages 2-4 --runs -o 页面.json  # 导出页号、文字、尺寸和坐标
+ofdkit export-text 文件夹 -r --markdown -o 文本.zip   # 批量导出文字和文件索引
+ofdkit review 文件夹 --only-issues -o 复核.xlsx       # 把需要人工核对的记录单独列出
+ofdkit demo                                  # 试读内置样例 / read the included example
+ofdkit doctor                                # 检查安装和样例 / check this installation
 ```
+
+搜索和逐页导出的参数见[文档工具指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/document-tools.zh-CN.md)。
+
+发票复核的筛选、问题代码和表格说明见[发票复核指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/invoice-review.zh-CN.md)。
+
+`export-text` 接受多个文件、文件夹或 ZIP。输出使用编号文件名，在 `manifest.json` 中对应原名称、ZIP 成员和读取提示。默认保留已经读出的文档，`--strict` 在读取不完整时保留旧报表。
 
 `show`、`batch` 和 `rename` 加 `-r` 会连子文件夹一起找。`ofdkit 文件.ofd` 是 `ofdkit show 文件.ofd` 的简写。
 Add `-r` to `show`, `batch` and `rename` to include subfolders. `ofdkit PATH` is short for `ofdkit show PATH`.
@@ -175,9 +198,12 @@ Listed in the [official MCP Registry](https://registry.modelcontextprotocol.io/v
 | 工具 / Tool | 作用 / What it does |
 | --- | --- |
 | `read_ofd_text` | 按阅读顺序提取文字，可选 Markdown 和页码范围 / text in reading order, optional Markdown and page range |
+| `read_ofd_pages` | 结构化逐页文字和尺寸 / structured page text and dimensions |
+| `search_ofd_text` | 搜索本机 OFD 文档，返回页码、行号和片段 / local text search with page and line references |
 | `read_ofd_invoice` | 发票字段 / invoice fields |
 | `ofd_info` | 页数、尺寸、元数据 / pages, sizes, metadata |
-| `list_ofd_invoices` | 汇总一个文件夹里的发票，可以检查抬头 / summarise a folder of invoices, optionally checking the buyer |
+| `list_ofd_invoices` | 汇总文件夹里的发票，可查抬头或去重合计 / folder totals with buyer and duplicate options |
+| `review_ofd_invoices` | 检查金额、明细及提取问题 / check internally inconsistent fields or extraction issues |
 
 Claude Code:
 

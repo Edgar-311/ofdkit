@@ -49,7 +49,10 @@ class InProcessTest(_Files):
                 return await client.list_tools()
 
         tools = {tool.name: tool for tool in asyncio.run(go()).tools}
-        self.assertEqual(set(tools), {"read_ofd_text", "read_ofd_invoice", "ofd_info", "list_ofd_invoices"})
+        self.assertEqual(set(tools), {
+            "read_ofd_text", "read_ofd_invoice", "ofd_info", "list_ofd_invoices",
+            "read_ofd_pages", "search_ofd_text", "review_ofd_invoices",
+        })
         for tool in tools.values():
             self.assertTrue(tool.annotations.read_only_hint)
             self.assertFalse(tool.annotations.destructive_hint)
@@ -87,6 +90,40 @@ class InProcessTest(_Files):
     def test_read_text_markdown(self):
         result = self.call("read_ofd_text", {"path": str(self.invoice), "markdown": True})
         self.assertTrue(result.content[0].text.startswith("## 发票信息"))
+
+    def test_structured_pages_and_search(self):
+        result = self.call("read_ofd_pages", {"path": str(self.plain), "pages": "2"}, root=self.root)
+        self.assertFalse(result.is_error)
+        data = result.structured_content
+        self.assertEqual((data["page_count"], data["selected_count"]), (2, 1))
+        self.assertEqual((data["pages"][0]["page"], data["pages"][0]["text"]), (2, "第二页"))
+        result = self.call("search_ofd_text", {"path": str(self.root), "query": "第二页"}, root=self.root)
+        self.assertFalse(result.is_error)
+        matches = result.structured_content["matches"]
+        self.assertEqual([(Path(hit["file"]).name, hit["page"], hit["line"]) for hit in matches], [("plain.ofd", 2, 1)])
+
+    def test_structured_pages_limit_and_transparent_text_truncation(self):
+        from unittest.mock import patch
+
+        with patch("ofdkit.mcp_server.MAX_PAGE_SELECTION", 1):
+            result = self.call("read_ofd_pages", {"path": str(self.plain)})
+        self.assertTrue(result.is_error)
+        with patch("ofdkit.mcp_server.MAX_PAGE_CHARS", 2):
+            result = self.call("read_ofd_pages", {"path": str(self.plain), "pages": "2"})
+        self.assertFalse(result.is_error)
+        data = result.structured_content
+        self.assertTrue(data["text_truncated"])
+        self.assertTrue(data["pages"][0]["text_truncated"])
+        self.assertEqual(data["pages"][0]["text"], "第二")
+
+    def test_review_invoices_filters_issues_and_omits_line_items(self):
+        result = self.call("review_ofd_invoices", {"path": str(self.root), "only_issues": True}, root=self.root)
+        self.assertFalse(result.is_error)
+        data = result.structured_content
+        self.assertEqual(data["summary"]["scanned"], 2)
+        self.assertEqual(data["skipped_outside_root"], 0)
+        self.assertTrue(any(Path(row["file"]).name == "plain.ofd" for row in data["rows"]))
+        self.assertTrue(all(row["findings"] and "line_items" not in row for row in data["rows"]))
 
     def test_info_and_folder_listing(self):
         info = self.call("ofd_info", {"path": str(self.plain)}).structured_content
@@ -147,8 +184,11 @@ class InProcessTest(_Files):
     def _assert_root_holds(self, junction=False):
         self._links_to_outside(junction)
         through_folder = self.root / "linked" / "secret.ofd"
-        for tool in ("read_ofd_invoice", "read_ofd_text", "ofd_info"):
-            result = self.call(tool, {"path": str(through_folder)}, root=self.root)
+        for tool in ("read_ofd_invoice", "read_ofd_text", "ofd_info", "read_ofd_pages", "search_ofd_text", "review_ofd_invoices"):
+            arguments = {"path": str(through_folder)}
+            if tool == "search_ofd_text":
+                arguments["query"] = "plain text"
+            result = self.call(tool, arguments, root=self.root)
             self.assertTrue(result.is_error, tool)
             self.assertIn("outside the allowed folder", result.content[0].text)
         for recursive in (False, True):
@@ -245,7 +285,8 @@ class StdioHandshakeTest(_Files):
         self.assertEqual(initialize["protocolVersion"], "2025-06-18")
         self.assertEqual(initialize["serverInfo"]["name"], "ofdkit")
         self.assertIn("tools", initialize["capabilities"])
-        self.assertEqual(len(responses[2]["result"]["tools"]), 4)
+        tools = {tool["name"] for tool in responses[2]["result"]["tools"]}
+        self.assertTrue({"read_ofd_invoice", "read_ofd_pages", "search_ofd_text", "review_ofd_invoices"} <= tools)
         call = responses[3]["result"]
         self.assertFalse(call.get("isError", False))
         self.assertEqual(call["structuredContent"]["issue_date"], "2026-01-02")

@@ -1,14 +1,16 @@
 """Read and export from the desktop workflow without requiring a window on CI."""
 
 import contextlib
+import csv
 import io
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from ofdkit import desktop
+from ofdkit import desktop, desktop_data
 from ofdkit.export_output import OutputPathError
 
 from .ofdbuilder import OFDBuilder, Text, zip_parts
@@ -25,13 +27,13 @@ class DesktopTest(unittest.TestCase):
         original = OFDBuilder().build([[Text("第一页", 10, 20)], [Text("第二页", 10, 20)]])
         source.write_bytes(original)
 
-        preview = desktop._read_preview(source)
+        preview = desktop_data.read_preview(source)
         self.assertEqual(preview.pages, ("第一页", "第二页"))
         target = self.root / "全文.txt"
-        self.assertEqual(desktop._save_text(preview, target), target)
+        self.assertEqual(desktop_data.save_text(preview, target), target)
         self.assertEqual(target.read_text(encoding="utf-8"), "第一页\n\n第二页")
         with self.assertRaises(OutputPathError):
-            desktop._save_text(preview, source)
+            desktop_data.save_text(preview, source)
         self.assertEqual(source.read_bytes(), original)
 
     def test_batch_review_and_saved_workbook_share_options(self):
@@ -42,19 +44,19 @@ class DesktopTest(unittest.TestCase):
         original = zip_parts({"一号.ofd": ordinary, "子目录/二号.ofd": ordinary})
         source.write_bytes(original)
 
-        batch = desktop._scan(source, False, "另一家单位", True)
+        batch = desktop_data.scan_batch(source, False, "另一家单位", True)
         self.assertIn("价税合计 2.00 元", batch.review)
         self.assertIn("1 条重复记录未计入合计", batch.review)
-        self.assertIn("购买方不是 另一家单位", batch.review)
+        self.assertIn("购买方不是 另一家单位", "\n".join(batch.rows[0].messages))
         report = self.root / "汇总.xlsx"
-        desktop._save_workbook(batch, report)
+        desktop_data.save_batch(batch, report)
         with zipfile.ZipFile(report) as workbook:
             strings = workbook.read("xl/sharedStrings.xml").decode("utf-8")
         self.assertIn("全表合计（排除 1 个重复文件）", strings)
         self.assertIn("一号.ofd", strings)
         self.assertIn("二号.ofd", strings)
         with self.assertRaises(OutputPathError):
-            desktop._save_workbook(batch, source)
+            desktop_data.save_batch(batch, source)
         self.assertEqual(source.read_bytes(), original)
 
     def test_folder_scan_explains_how_to_include_subfolders(self):
@@ -62,8 +64,8 @@ class DesktopTest(unittest.TestCase):
         child.mkdir()
         (child / "样例.ofd").write_bytes(OFDBuilder().build([[Text("测试文本", 10, 20)]]))
         with self.assertRaisesRegex(ValueError, "包含子文件夹"):
-            desktop._scan(self.root, False, "", False)
-        batch = desktop._scan(self.root, True, "", False)
+            desktop_data.scan_batch(self.root, False, "", False)
+        batch = desktop_data.scan_batch(self.root, True, "", False)
         self.assertEqual(len(batch.results), 1)
         self.assertIn("不是发票", batch.review)
 
@@ -72,3 +74,109 @@ class DesktopTest(unittest.TestCase):
         with patch.object(desktop, "tk", None), contextlib.redirect_stderr(stderr):
             self.assertEqual(desktop.main(), 2)
         self.assertIn("Tkinter", stderr.getvalue())
+
+    def test_search_offsets_and_selected_markdown_use_original_pages(self):
+        preview = desktop_data.Preview(None, ("第一行\n例 😀Ab AB", "第二页 *小节*", "第三页"), 0)
+        hits, truncated = desktop_data.find_preview(preview, "ab", limit=1)
+        self.assertEqual([(hit.page, hit.line, hit.start, hit.end) for hit in hits], [(1, 2, 3, 5)])
+        self.assertTrue(truncated)
+        exact, _ = desktop_data.find_preview(preview, "ab", case_sensitive=True)
+        self.assertFalse(exact)
+
+        target = self.root / "选中.md"
+        desktop_data.save_text(preview, target, "3,2")
+        self.assertEqual(target.read_text(encoding="utf-8"), "## 第 2 页\n\n第二页 \\*小节\\*\n\n## 第 3 页\n\n第三页")
+        with self.assertRaises(ValueError):
+            desktop_data.save_text(preview, target, "9")
+        self.assertIn("第二页", target.read_text(encoding="utf-8"))
+
+    def test_sorted_filtered_export_keeps_full_scan_and_protects_spreadsheet_cells(self):
+        amounts = ("2.00", "15.50", "无法识别")
+        for index, amount in enumerate(amounts):
+            fields = {"发票号码": f"{index+1:08d}", "价税合计": amount, "合计金额": amount, "合计税额": "0.00",
+                      "开票日期": "2026-01-02", "销售方名称": "=2+2" if index == 0 else "另一家"}
+            (self.root / f"{index}.ofd").write_bytes(OFDBuilder(custom_data=fields).build([[Text("普通测试文档", 10, 20)]]))
+        batch = desktop_data.scan_batch(self.root, False, "", False)
+        matching = desktop_data.select_batch_rows(batch.rows, sort="amount", reverse=True)
+        self.assertEqual([row.total for row in matching], ["15.50", "2.00", "无法识别"])
+        self.assertEqual([row.total for row in desktop_data.select_batch_rows(batch.rows, status="数据提醒")], ["无法识别"])
+        selected = desktop_data.select_batch_rows(batch.rows, query="=2+2")
+        output = self.root / "筛选结果.csv"
+        desktop_data.save_batch(batch, output, selected)
+        with output.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([(row["invoice_number"], row["seller_name"]) for row in rows], [("00000001", "'=2+2")])
+        self.assertEqual(len(batch.rows), 3)
+
+    def test_bundled_sample_opens_without_selecting_user_files(self):
+        demo = desktop_data.sample_preview()
+        self.assertIsNone(demo.source)
+        self.assertEqual(len(demo.pages), 3)
+        self.assertIn("第一页", demo.pages[0])
+
+
+class WindowTest(unittest.TestCase):
+    def test_reusable_window_search_then_filter_and_export(self):
+        if desktop.tk is None:
+            self.skipTest("Tkinter is unavailable")
+        try:
+            root = desktop.tk.Tk()
+        except desktop.tk.TclError as error:
+            self.skipTest(f"Tk display is unavailable: {error}")
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        error_box = patch.object(desktop.messagebox, "showerror", side_effect=AssertionError)
+        self.addCleanup(error_box.stop)
+        error_shown = error_box.start()
+
+        def wait(window):
+            deadline = time.monotonic() + 6
+            while window.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(0.01)
+            root.update()
+            self.assertFalse(window.busy, "desktop worker did not finish")
+            error_shown.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as directory:
+            files = Path(directory)
+            source = files / "样例.ofd"
+            source.write_bytes(OFDBuilder().build([[Text("首页", 10, 20)], [Text("😀 复核测试", 10, 20)]]))
+            invoice = OFDBuilder(custom_data={"发票号码": "00000001", "价税合计": "3.00"}).build([[Text("测试文档", 10, 20)]])
+            archive = files / "批量.zip"
+            archive.write_bytes(zip_parts({"带字段.ofd": invoice, "普通.ofd": source.read_bytes()}))
+            window = desktop._Window(root)
+            window.open_path(source)
+            wait(window)
+            window.search_query.set("复核测试")
+            window.search_button.invoke()
+            wait(window)
+            window.hit_table.selection_set("0")
+            root.update()
+            self.assertEqual(window.page_index, 1)
+            start, end = window.preview_text.tag_ranges("match")
+            self.assertEqual(window.preview_text.get(start, end), "复核测试")
+            self.assertEqual(window.recent_files, [source])
+
+            target = files / "某页.md"
+            window.export_pages.set("2")
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(target)):
+                window.save_text.invoke()
+            wait(window)
+            self.assertIn("## 第 2 页", target.read_text(encoding="utf-8"))
+
+            window.open_path(archive)
+            window.check_batch.invoke()
+            wait(window)
+            self.assertEqual(len(window.batch_table.get_children()), 2)
+            window.filter_status.set("普通文档")
+            window._apply_filter()
+            self.assertEqual(len(window.batch_table.get_children()), 1)
+            target = files / "筛选结果.xlsx"
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(target)):
+                window.export_filtered.invoke()
+            wait(window)
+            with zipfile.ZipFile(target) as workbook:
+                strings = workbook.read("xl/sharedStrings.xml").decode("utf-8")
+                self.assertIn("普通.ofd", strings)
+                self.assertNotIn("带字段.ofd", strings)

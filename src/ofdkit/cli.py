@@ -39,11 +39,14 @@ EXIT_ERROR = 2
 # Kept for backward compatibility with code that imported it from here.
 CSV_COLUMNS = COLUMNS
 
-COMMANDS = ("show", "info", "text", "invoice", "batch", "rename", "describe", "gui", "mcp")
+COMMANDS = ("show", "info", "text", "invoice", "batch", "rename", "describe", "gui", "mcp",
+            "demo", "doctor", "export-text", "search", "pages", "review")
 
 EXAMPLES = """\
 例子 / examples:
   ofdkit gui                                打开桌面窗口，用鼠标选文件和导出报表
+  ofdkit demo --gui                         用内置样例试用桌面窗口
+  ofdkit doctor                             检查安装和桌面支持
   ofdkit 发票.ofd                           看一张发票，或者一个文件的文字
   ofdkit 发票文件夹                         列出文件夹（或 .zip 压缩包）里的发票和合计
   ofdkit batch 发票文件夹 -o 发票汇总.xlsx   导出到 Excel
@@ -51,6 +54,8 @@ EXAMPLES = """\
   ofdkit rename 发票文件夹                  按发票内容给文件改名（先预览）
   ofdkit text 文件.ofd                      提取文字
   ofdkit invoice 发票.ofd                   发票字段（JSON，给程序用）
+  ofdkit search 关键词 文件夹 -r             在多份 OFD 里查找文字
+  ofdkit review 发票文件夹 -o 复核.xlsx       导出待核对清单
 """
 
 SCAN_HINT = "没有找到文字。如果文件里明明有内容，它可能是扫描件（文字是图片），ofdkit 读不出图片里的字。"
@@ -116,9 +121,27 @@ def build_parser() -> argparse.ArgumentParser:
     describe.add_argument("file", metavar="文件", help="OFD 文件")
     describe.add_argument("-o", "--output", metavar="输出文件", help="保存到这个文件（UTF-8），不显示在屏幕上")
 
-    commands.add_parser("gui", help="打开桌面窗口，查看 OFD 文字并批量导出 Excel")
+    gui = commands.add_parser("gui", help="打开桌面窗口，查看 OFD 文字并批量导出报表")
+    gui.add_argument("path", nargs="?", metavar="路径", help="可选的 OFD、ZIP 或文件夹")
     mcp = commands.add_parser("mcp", help='启动给 AI 工具用的 MCP 服务器（需要安装 "ofdkit[mcp]"）')
     mcp.add_argument("--root", metavar="文件夹", help="只允许读取这个文件夹里的文件")
+
+    from . import document_tools, onboarding, review, text_bundle
+
+    demo = commands.add_parser("demo", help="用内置的普通 OFD 样例试用，支持离线运行")
+    mode = demo.add_mutually_exclusive_group()
+    mode.add_argument("--gui", action="store_true", help="在桌面窗口打开样例")
+    mode.add_argument("--json", action="store_true", help="以 JSON 输出样例内容")
+    demo.set_defaults(handler=onboarding.run_demo)
+
+    doctor = commands.add_parser("doctor", help="检查安装、内置样例、桌面支持和可选功能")
+    doctor.add_argument("--json", action="store_true", help="以 JSON 输出检查结果")
+    doctor.add_argument("--check-window", action="store_true", help="实际尝试初始化桌面窗口")
+    doctor.set_defaults(handler=onboarding.run_doctor)
+
+    for module in (document_tools, review, text_bundle):
+        for name, handler in module.register_commands(commands).items():
+            commands.choices[name].set_defaults(handler=handler)
     return parser
 
 
@@ -144,7 +167,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "mcp": _mcp,
     }
     try:
-        return commands[args.command](args)
+        handler = getattr(args, "handler", None) or commands[args.command]
+        return handler(args)
     except BrokenPipeError:  # output piped into a program that stopped reading, such as head
         _silence_stdout()
         return EXIT_OK
@@ -413,7 +437,7 @@ def _describe(args: argparse.Namespace) -> int:
 def _gui(args: argparse.Namespace) -> int:
     from .desktop import main as desktop_main
 
-    return desktop_main()
+    return desktop_main(args.path)
 
 
 def _mcp(args: argparse.Namespace) -> int:

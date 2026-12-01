@@ -29,16 +29,21 @@ and either uv or pip.
 | --- | --- |
 | The text of a document | `uvx ofdkit text FILE.ofd` |
 | Text for summarising or translating, with an invoice table for e-invoices | `uvx ofdkit text FILE.ofd --markdown` |
+| Selected original pages and dimensions | `uvx ofdkit pages FILE.ofd --pages 1,3-5` (JSON; add `--runs` for positions) |
+| Find a literal term in OFD files, folders or ZIPs | `uvx ofdkit search "TERM" PATH --format json` (add `-r` for subfolders) |
+| Batch of Markdown files plus a manifest | `uvx ofdkit export-text PATH --markdown -o documents.zip` |
 | The fields of one invoice | `uvx ofdkit invoice FILE.ofd` (JSON) |
 | A spreadsheet of all invoices in a folder or .zip archive, for the user | `uvx ofdkit batch FOLDER -o 发票汇总.xlsx` (add `-r` for subfolders) |
 | The same as data for you to process | `uvx ofdkit batch FOLDER` (CSV on stdout, totals on stderr) |
 | A quick look at an invoice or a folder, in Chinese | `uvx ofdkit show PATH` |
 | Check that invoices are made out to their company (发票抬头) | add `--buyer NAME --buyer TAX_ID` to `show` or `batch` |
+| Find records that need manual review | `uvx ofdkit review FOLDER --only-issues -o 复核.xlsx` |
 | Rename invoice files after their contents | `uvx ofdkit rename FOLDER` (preview), then `--apply` |
 | Page count, size, author, whether it is an invoice | `uvx ofdkit info FILE.ofd --json` |
 
-Exit codes: `0` success, `1` the file holds no invoice data (`invoice` command only; try
-`text` instead), `2` the file could not be read (the message on stderr says why).
+Check each command's result and diagnostics. `invoice` exits with `1` if the file holds
+no invoice data; try `text`. `export-text` exits with `1` when the ZIP contains a
+partial result; read its manifest. `2` indicates an error.
 
 ## Working with the results
 
@@ -60,6 +65,9 @@ Exit codes: `0` success, `1` the file holds no invoice data (`invoice` command o
   going back; tell the user about it.
 - `batch` and `show` read .zip archives as folders, so an archive downloaded from the
   tax service does not need unzipping first.
+- `review` checks the consistency of extracted fields. Read its findings before adding
+  totals or treating a record as complete. `search` has hit, file and page limits;
+  check `limits_reached` and `errors` before reporting that a term was absent.
 - ofdkit reports what a file contains. It does not verify that an invoice is genuine;
   say so if the user asks whether an invoice is real, and point them to the official
   verification service of the State Taxation Administration (国家税务总局全国增值税发票查验平台).

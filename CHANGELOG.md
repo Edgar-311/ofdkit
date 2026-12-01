@@ -18,8 +18,27 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Added
 
+- Windows x64 portable desktop ZIP with a bundled Python and Tk, a launch self-test,
+  and a SHA-256 checksum. CI builds the ZIP and releases attach it automatically.
+- The offline `demo` reads a bundled three-page sample. `doctor` reports the package,
+  local GUI support, optional integrations and a sample read check.
 - `ofdkit gui` opens a Chinese desktop window for reading OFD text page by page and
-  exporting invoice folders or ZIP archives to Excel. Uses Python's optional Tk support.
+  exporting invoice folders or ZIP archives. The text panel supports search, page jumps,
+  and selected TXT/Markdown exports. The batch panel supports sorting, filtering,
+  per-row review and export of all or visible rows to Excel or CSV.
+- `ofdkit search` finds text across OFD files, folders and ZIP members, with original
+  page/line references, snippets, work limits and error reporting.
+- `ofdkit pages` exports original page numbers, page boxes, text and optional positioned
+  text runs in JSON or NDJSON, with text and Markdown formats for reading.
+- `ofdkit export-text` packages a batch of TXT or Markdown files into a ZIP with a
+  manifest, source labels, warnings and read errors. Strict mode keeps the previous
+  output when the batch cannot be completed.
+- `ofdkit review` checks extracted invoice fields for internal inconsistencies, filters
+  by date, parties or findings, and exports structured JSON, CSV or a four-sheet Excel
+  workbook with a separate issue queue.
+- MCP tools for structured pages, text search and review. They use the same root folder
+  guard and return explicit limits or truncation indicators. Batch totals accept the
+  optional duplicate exclusion setting.
 - `ofdkit text --pages 1,3-5` extracts selected pages in document order. Markdown keeps
   the original page numbers and exports the selected text without whole-document metadata.
 - `ofdkit batch --exclude-duplicates` and the desktop batch option count matching invoice

@@ -8,20 +8,17 @@ after the archive and its path inside it (``下载.zip/发票1.ofd``).
 from __future__ import annotations
 
 import re
-import zipfile
-import zlib
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, BinaryIO, Literal
+from typing import Any, Literal
 
 from ._guard import PathGuard
-from .document import OFDDocument
+from ._sources import EMPTY_ARCHIVE, MAX_ARCHIVE_MEMBER_SIZE, has_ofd_members, iter_document_inputs, open_document_source
 from .errors import OFDError
 from .invoice import AMOUNT_FIELDS, NOT_A_NUMBER, Invoice, parse_amount
-from .package import MAX_ENTRIES, _entry_name, _normalize
 
 COLUMNS = [
     "file",
@@ -45,10 +42,6 @@ COLUMNS = [
 NO_INVOICE = "no invoice data"
 DUPLICATE = "duplicate invoice number"
 BUYER_MISMATCH = "buyer is not"
-EMPTY_ARCHIVE = "no .ofd files in this ZIP archive"
-
-#: Largest OFD file, uncompressed, that is read from inside a ZIP archive.
-MAX_ARCHIVE_MEMBER_SIZE = 128 * 1024 * 1024
 
 
 @dataclass
@@ -111,7 +104,7 @@ def find_ofd_files(
                 candidates = [p for p in (path.rglob("*") if recursive else path.glob("*")) if p.is_file()]
             for candidate in sorted(candidates):
                 suffix = candidate.suffix.lower()
-                if suffix == ".ofd" or (suffix == ".zip" and _archive_members(candidate, guard)):
+                if suffix == ".ofd" or (suffix == ".zip" and has_ofd_members(candidate, guard)):
                     found.append(candidate)
         elif path.exists():
             found.append(path)
@@ -378,66 +371,24 @@ def _summarize(
 
 
 def _read_path(path: Path, limit: int | None = None, guard: PathGuard | None = None) -> list[InvoiceFile]:
-    if path.suffix.lower() != ".zip":
-        return [_read_one(str(path), path, guard)]
-    members = _archive_members(path, guard)
-    if members is None:  # not a readable archive, or an OFD file named .zip
-        return [_read_one(str(path), path, guard)]
-    if not members:
-        return [InvoiceFile(str(path), error=EMPTY_ARCHIVE)]
     results = []
-    try:
-        with _open(path, guard) as stream, zipfile.ZipFile(stream) as archive:
-            for info in members[:limit]:
-                label = str(path / _normalize(_entry_name(info)))
-                if info.file_size > MAX_ARCHIVE_MEMBER_SIZE:
-                    results.append(InvoiceFile(label, error=f"too large to read from the archive ({info.file_size} bytes)"))
-                    continue
-                try:
-                    data = archive.read(info)
-                except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, EOFError) as exc:
-                    # RuntimeError: a password-protected entry.
-                    results.append(InvoiceFile(label, error=f"cannot read from the archive: {exc}"))
-                    continue
-                results.append(_read_one(label, data))
-    except (zipfile.BadZipFile, OSError) as exc:
-        return [*results, InvoiceFile(str(path), error=f"cannot read the archive: {exc}")]
+    for item in iter_document_inputs(path, limit, guard, member_size_limit=MAX_ARCHIVE_MEMBER_SIZE):
+        if item.source is None:
+            results.append(InvoiceFile(item.file, error=item.error))
+        else:
+            results.append(_read_one(item.file, item.source, guard))
     return results
-
-
-def _archive_members(path: Path, guard: PathGuard | None = None) -> list[zipfile.ZipInfo] | None:
-    """The ``.ofd`` entries of a ZIP archive, or None if ``path`` is no archive of OFD files."""
-    try:
-        with _open(path, guard) as stream, zipfile.ZipFile(stream) as archive:
-            infos = archive.infolist()
-    except (zipfile.BadZipFile, OSError, ValueError, EOFError):
-        return None
-    if len(infos) > MAX_ENTRIES:
-        return None
-    names = [(_normalize(_entry_name(info)), info) for info in infos if not info.is_dir()]
-    if any(name.casefold() == "ofd.xml" for name, _ in names):  # an OFD file itself
-        return None
-    return [info for name, info in sorted(names, key=lambda pair: pair[0]) if name.lower().endswith(".ofd")]
 
 
 def _read_one(label: str, source: Path | bytes, guard: PathGuard | None = None) -> InvoiceFile:
     try:
-        if isinstance(source, Path):
-            with _open(source, guard) as stream, OFDDocument(stream) as document:
-                invoice = document.invoice()
-        else:
-            with OFDDocument(source) as document:
-                invoice = document.invoice()
+        with open_document_source(source, guard) as document:
+            invoice = document.invoice()
     except (OFDError, OSError) as exc:
         return InvoiceFile(label, error=str(exc))
     if invoice is None:
         return InvoiceFile(label, error=NO_INVOICE)
     return InvoiceFile(label, invoice=invoice)
-
-
-def _open(path: Path, guard: PathGuard | None) -> BinaryIO:
-    """Open a file for reading, through ``guard`` when there is one."""
-    return guard.open(path) if guard is not None else open(path, "rb")
 
 
 def _duplicate_key(result: InvoiceFile) -> tuple[str, str] | None:

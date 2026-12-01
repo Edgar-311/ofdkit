@@ -55,6 +55,26 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
 
+  windows-build:
+    needs: build
+    uses: ./.github/workflows/windows-portable.yml
+
+  windows-assets:
+    needs: windows-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ofdkit-windows-x64
+          path: windows-dist/
+      - name: Attach the portable ZIP and checksum to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" windows-dist/*.zip windows-dist/*.sha256 --repo "$GITHUB_REPOSITORY"
+
   # The official MCP Registry (registry.modelcontextprotocol.io) lists server.json under
   # io.github.Edgar-311/ofdkit. It checks that the PyPI release's README contains the
   # line "mcp-name: io.github.Edgar-311/ofdkit", so this runs after the PyPI upload.

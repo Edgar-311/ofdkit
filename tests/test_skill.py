@@ -38,7 +38,7 @@ class SkillFormatTest(unittest.TestCase):
 
         commands = set(build_parser()._subparsers._group_actions[0].choices)
         _, body = frontmatter(SKILLS / "ofd-reader" / "SKILL.md")
-        used = set(re.findall(r"uvx ofdkit (\w+)", body))
+        used = set(re.findall(r"uvx ofdkit ([a-z][a-z0-9-]*)", body))
         self.assertTrue(used)
         self.assertLessEqual(used, commands)
 
