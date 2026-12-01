@@ -5,15 +5,26 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01
+
 ### Fixed
 
 - `text`, `describe` and `batch` could overwrite their own input when `-o` pointed at
   the document or ZIP being read. They now reject that output before writing,
   including different names that are hard links to the same file. Exports also refuse
   `.ofd` destinations, so a text or spreadsheet export cannot replace another OFD.
+- File exports are staged beside the destination and replace the previous report only
+  when the new file is complete. A write failure leaves the existing report intact.
 
 ### Added
 
+- `ofdkit gui` opens a Chinese desktop window for reading OFD text page by page and
+  exporting invoice folders or ZIP archives to Excel. Uses Python's optional Tk support.
+- `ofdkit text --pages 1,3-5` extracts selected pages in document order. Markdown keeps
+  the original page numbers and exports the selected text without whole-document metadata.
+- `ofdkit batch --exclude-duplicates` and the desktop batch option count matching invoice
+  copies once in the monetary totals and keep all rows. Groups with conflicting data or
+  incomplete amounts are kept in the totals and identified for review.
 - A Windows beginner guide with a synthetic sample, Python module commands that work
   without an `ofdkit` PATH entry, output-location help and common error explanations.
 - CI retains readable logs and structured test results for 14 days, and shows pass,

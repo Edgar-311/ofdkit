@@ -4,6 +4,7 @@ import io
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import replace
 
 from ofdkit.batch import InvoiceFile
 from ofdkit.invoice import Invoice, LineItem, Party
@@ -44,9 +45,13 @@ class WorkbookXmlTest(unittest.TestCase):
     """Checks on the raw parts, so the test runs without any third-party package."""
 
     def setUp(self):
+        self.load_workbook(results())
+
+    def load_workbook(self, source, *, exclude_duplicates=False):
         buffer = io.BytesIO()
-        write_invoices_xlsx(results(), buffer)
+        write_invoices_xlsx(source, buffer, exclude_duplicates=exclude_duplicates)
         self.archive = zipfile.ZipFile(io.BytesIO(buffer.getvalue()))
+        self.addCleanup(self.archive.close)
         self.strings = [
             "".join(t.text or "" for t in si.iter(f"{{{NS['m']}}}t"))
             for si in ET.fromstring(self.archive.read("xl/sharedStrings.xml"))
@@ -118,6 +123,30 @@ class WorkbookXmlTest(unittest.TestCase):
         self.assertEqual(cells["M7"][0], "106.00")
         self.assertEqual(root.find("m:autoFilter", NS).get("ref"), "A1:O5", "the filter leaves the totals out")
         self.assertEqual(root.find(".//m:pane", NS).get("state"), "frozen")
+
+    def test_opt_in_totals_keep_rows_and_identify_their_treatment(self):
+        original, conflict, *_ = results()
+        more = [
+            original,
+            InvoiceFile("copy.ofd", invoice=original.invoice),
+            InvoiceFile("other.ofd", invoice=replace(original.invoice, invoice_number="2")),
+            InvoiceFile("conflict.ofd", invoice=replace(conflict.invoice, invoice_number="2")),
+        ]
+        self.load_workbook(more, exclude_duplicates=True)
+        root, cells = self.cells(1)
+        self.assertEqual(root.find("m:autoFilter", NS).get("ref"), "A1:O5")
+        self.assertEqual([cells[f"O{n}"][0] for n in range(2, 6)], [result.file for result in more])
+        self.assertIn("计入合计", cells["N2"][0])
+        self.assertIn("未计入合计", cells["N3"][0])
+        self.assertIn("需核对", cells["N4"][0])
+        self.assertIn("需核对", cells["N5"][0])
+        self.assertEqual(cells["A6"][0], "全表合计（排除 1 个重复文件）")
+        self.assertEqual(cells["K6"][:3], ("200.00", None, None))
+        self.assertEqual(cells["L6"][:3], ("12.00", None, None))
+        self.assertEqual(cells["M6"][:3], ("318.00", None, None))
+        self.assertIn("1 组同号文件需核对", cells["A7"][0])
+        _, line_items = self.cells(2)
+        self.assertEqual([line_items[f"A{n}"][0] for n in range(2, 5)], ["1", "2", "3"])
 
     def test_item_sheet(self):
         _, cells = self.cells(2)

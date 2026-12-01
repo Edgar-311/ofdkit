@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import os
 import sys
@@ -26,6 +27,7 @@ from .batch import (
 )
 from .document import OFDDocument
 from .errors import OFDError
+from .export_output import OutputPathError, atomic_output, output_path
 from .markdown import document_markdown
 from .rename import DEFAULT_PATTERN, FIELDS
 from .report import display_width, invoice_report, pad, summary_text, table_report
@@ -37,14 +39,11 @@ EXIT_ERROR = 2
 # Kept for backward compatibility with code that imported it from here.
 CSV_COLUMNS = COLUMNS
 
-COMMANDS = ("show", "info", "text", "invoice", "batch", "rename", "describe", "mcp")
-
-
-class OutputPathError(ValueError):
-    """An export would replace an input document or create a misleading OFD file."""
+COMMANDS = ("show", "info", "text", "invoice", "batch", "rename", "describe", "gui", "mcp")
 
 EXAMPLES = """\
 例子 / examples:
+  ofdkit gui                                打开桌面窗口，用鼠标选文件和导出报表
   ofdkit 发票.ofd                           看一张发票，或者一个文件的文字
   ofdkit 发票文件夹                         列出文件夹（或 .zip 压缩包）里的发票和合计
   ofdkit batch 发票文件夹 -o 发票汇总.xlsx   导出到 Excel
@@ -81,7 +80,8 @@ def build_parser() -> argparse.ArgumentParser:
     text = commands.add_parser("text", help="按阅读顺序提取文字")
     text.add_argument("file", metavar="文件", help="OFD 文件")
     text.add_argument("-o", "--output", metavar="输出文件", help="保存到这个文件（UTF-8），不显示在屏幕上")
-    text.add_argument("--markdown", action="store_true", help="输出 Markdown；电子发票会先列出发票字段表格")
+    text.add_argument("--markdown", action="store_true", help="输出 Markdown；提取整份电子发票时会先列出发票字段表格")
+    text.add_argument("--pages", metavar="页码", help="只提取选定页，例如 1,3-5，按原文页序输出")
 
     invoice = commands.add_parser("invoice", help="发票字段，输出 JSON（给程序和 AI 用）")
     invoice.add_argument("file", metavar="文件", help="OFD 文件")
@@ -96,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="保存到这个文件：.xlsx 是 Excel 表格（推荐），其他是 CSV（UTF-8，带 BOM）。不写就把 CSV 显示在屏幕上",
     )
     batch.add_argument("-r", "--recursive", action="store_true", help="也看子文件夹")
+    batch.add_argument("--exclude-duplicates", action="store_true", help="一致的重复发票在金额合计中只计一次，保留全部记录")
     _add_buyer_option(batch)
 
     rename = commands.add_parser("rename", help="按发票内容给文件改名：先预览，加 --apply 才真的改")
@@ -115,6 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     describe.add_argument("file", metavar="文件", help="OFD 文件")
     describe.add_argument("-o", "--output", metavar="输出文件", help="保存到这个文件（UTF-8），不显示在屏幕上")
 
+    commands.add_parser("gui", help="打开桌面窗口，查看 OFD 文字并批量导出 Excel")
     mcp = commands.add_parser("mcp", help='启动给 AI 工具用的 MCP 服务器（需要安装 "ofdkit[mcp]"）')
     mcp.add_argument("--root", metavar="文件夹", help="只允许读取这个文件夹里的文件")
     return parser
@@ -138,6 +140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "batch": _batch,
         "rename": _rename,
         "describe": _describe,
+        "gui": _gui,
         "mcp": _mcp,
     }
     try:
@@ -241,13 +244,25 @@ def file_info(document: OFDDocument, name: str) -> dict[str, Any]:
 
 
 def _text(args: argparse.Namespace) -> int:
-    output = _output_path(args.output, [Path(args.file)]) if args.output else None
+    output = output_path(args.output, [Path(args.file)]) if args.output else None
     with OFDDocument(args.file) as document:
-        text = document_markdown(document).rstrip("\n") if args.markdown else document.text()
-        empty = not document.text().strip() if args.markdown else not text.strip()
+        if args.pages is None:
+            text = document_markdown(document).rstrip("\n") if args.markdown else document.text()
+            empty = not document.text().strip() if args.markdown else not text.strip()
+        else:
+            from .page_range import extract_selected_text, parse_page_range
+
+            try:
+                pages = parse_page_range(args.pages, len(document.pages))
+            except ValueError as exc:
+                _say(f"错误：{exc}")
+                return EXIT_ERROR
+            text, has_visible_text = extract_selected_text(document, pages, markdown=args.markdown)
+            empty = not has_visible_text
         warnings = list(document.warnings)
     if output is not None:
-        output.write_text(text + "\n", encoding="utf-8")
+        with atomic_output(output) as stream:
+            stream.write((text + "\n").encode("utf-8"))
     else:
         print(text)
     for warning in warnings:
@@ -275,20 +290,25 @@ def _batch(args: argparse.Namespace) -> int:
         _say("错误：没有找到 .ofd 文件" + ("" if args.recursive or missing else "。要连子文件夹一起找，请加 -r"))
         return EXIT_ERROR
 
-    output = _output_path(args.output, files) if args.output else None
+    output = output_path(args.output, files) if args.output else None
     results = read_invoice_files(files)
     check_buyer(results, args.buyer)
     if output is not None and output.suffix.lower() == ".xlsx":
         from .xlsx import write_invoices_xlsx
 
-        write_invoices_xlsx(results, output)
+        with atomic_output(output) as stream:
+            write_invoices_xlsx(results, stream, exclude_duplicates=args.exclude_duplicates)
     elif output is not None:
-        with open(output, "w", newline="", encoding="utf-8-sig") as stream:
-            _write_csv(stream, [invoice_row(result) for result in results])
+        with atomic_output(output) as stream:
+            csv_stream = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="")
+            try:
+                _write_csv(csv_stream, [invoice_row(result) for result in results])
+            finally:
+                csv_stream.detach()  # flush the text encoder, leaving the atomic save stream open
     else:
         _write_csv(sys.stdout, [invoice_row(result) for result in results])
 
-    _say(summary_text(summary(results)))
+    _say(summary_text(summary(results, exclude_duplicates=args.exclude_duplicates)))
     unreadable = [result for result in results if result.error and result.error != NO_INVOICE]
     for result in unreadable[:5]:
         _say(f"  {result.file}：{problems(result)[0]}")
@@ -379,29 +399,21 @@ def _rename(args: argparse.Namespace) -> int:
 def _describe(args: argparse.Namespace) -> int:
     from .describe import describe
 
-    output = _output_path(args.output, [Path(args.file)]) if args.output else None
+    output = output_path(args.output, [Path(args.file)]) if args.output else None
     text = json.dumps(describe(args.file), ensure_ascii=False, indent=1)
     if output is not None:
-        output.write_text(text + "\n", encoding="utf-8")
+        with atomic_output(output) as stream:
+            stream.write((text + "\n").encode("utf-8"))
         _say(f"已保存到 {args.output}。文字、文件名和号码已经打码，但打码不能保证万无一失，分享之前请再检查一遍。")
     else:
         print(text)
     return EXIT_OK
 
 
-def _output_path(value: str, sources: Sequence[Path]) -> Path:
-    """Check exports before opening them for writing; source files always stay intact."""
-    output = Path(value)
-    resolved = output.resolve()
-    for source in sources:
-        same = resolved == source.resolve()
-        if not same and output.exists() and source.exists():
-            same = os.path.samefile(output, source)  # includes hard links with different names
-        if same:
-            raise OutputPathError(f"输出文件不能与输入文件相同：{value}。请另选一个输出文件名。")
-    if output.suffix.lower() == ".ofd" or resolved.suffix.lower() == ".ofd":
-        raise OutputPathError("导出结果不能保存为 .ofd 文件。请使用 .txt、.json、.csv 或 .xlsx，并保留原 OFD 文件。")
-    return output
+def _gui(args: argparse.Namespace) -> int:
+    from .desktop import main as desktop_main
+
+    return desktop_main()
 
 
 def _mcp(args: argparse.Namespace) -> int:

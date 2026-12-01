@@ -15,7 +15,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 
 from ._guard import PathGuard
 from .document import OFDDocument
@@ -273,25 +273,79 @@ def problems(result: InvoiceFile) -> list[str]:
     return found
 
 
-def summary(results: Sequence[InvoiceFile | dict[str, Any]]) -> dict[str, Any]:
+def summary(
+    results: Sequence[InvoiceFile | dict[str, Any]], *, exclude_duplicates: bool = False
+) -> dict[str, Any]:
     """Counts and sums over the results (or rows from :func:`invoice_rows`).
 
-    ``total_amount_sum`` adds every invoice; ``total_amount_sum_without_duplicates``
-    counts an invoice that appears in several files only once. Sums include only
-    amounts that are numbers: ``not_summed`` counts, for each amount, the invoices where
-    it is missing and where it is present but not a number (such as "无法识别"), so a
-    sum is complete only when both counts are 0.
+    By default, ``total_amount_sum`` adds every invoice and the alternative
+    ``total_amount_sum_without_duplicates`` counts the first row per invoice identity.
+    With ``exclude_duplicates``, all three sums and ``not_summed`` use the reviewed
+    rows: repeated rows are left out only when the whole group agrees on the
+    compared fields and has three numeric amounts. Both total-amount keys then
+    represent that same selection. ``duplicates_excluded`` counts left-out rows
+    and ``duplicate_review_groups`` counts groups left in for manual review.
+
+    ``not_summed`` counts missing and non-numeric amounts separately for each sum.
+    The results themselves and all file counts are unchanged by this option.
     """
+    return _summarize(results, exclude_duplicates=exclude_duplicates)[0]
+
+
+_DuplicateAction = Literal["included", "excluded", "review"]
+# A difference in any of these fields is a reason to keep the full group. The
+# same comparison works for InvoiceFile objects and exported invoice_rows.
+_DUPLICATE_FIELDS = ("invoice_type", "issue_date", "items", "item_names")
+
+
+def _duplicate_signature(row: dict[str, Any]) -> tuple[Any, ...] | None:
+    amounts = tuple(parse_amount(str(row[column])) for column in AMOUNT_FIELDS)
+    if None in amounts:
+        return None
+    return (
+        *amounts,
+        *(_normal_name(str(row.get(f"{party}_name") or "")) for party in ("buyer", "seller")),
+        *(_normal_tax_id(str(row.get(f"{party}_tax_id") or "")) for party in ("buyer", "seller")),
+        *(row.get(column) for column in _DUPLICATE_FIELDS),
+    )
+
+
+def _summarize(
+    results: Sequence[InvoiceFile | dict[str, Any]], *, exclude_duplicates: bool
+) -> tuple[dict[str, Any], dict[int, _DuplicateAction]]:
+    """Return the summary and the decisions for individual worksheet rows."""
     rows = [result if isinstance(result, dict) else invoice_row(result) for result in results]
-    invoices = [row for row in rows if not row["error"]]
-    seen: set[tuple[str, str]] = set()
-    unique: list[dict[str, Any]] = []
-    for row in invoices:
-        key = (row["invoice_code"], row["invoice_number"])
-        if row["invoice_number"] and key in seen:
-            continue
-        seen.add(key)
-        unique.append(row)
+    invoice_indexes = [index for index, row in enumerate(rows) if not row["error"]]
+    invoices = [rows[index] for index in invoice_indexes]
+    groups: dict[tuple[str, str], list[int]] = {}
+    for index in invoice_indexes:
+        row = rows[index]
+        if row["invoice_number"]:
+            key = (row["invoice_code"], row["invoice_number"])
+            groups.setdefault(key, []).append(index)
+    repeated = sum(len(group) - 1 for group in groups.values())
+    actions: dict[int, _DuplicateAction] = {}
+    review_count = 0
+    if exclude_duplicates:
+        for group in groups.values():
+            if len(group) < 2:
+                continue
+            first, *others = group
+            signature = _duplicate_signature(rows[first])
+            if signature is None or any(_duplicate_signature(rows[index]) != signature for index in others):
+                actions.update(dict.fromkeys(group, "review"))
+                review_count += 1
+            else:
+                actions[first] = "included"
+                actions.update(dict.fromkeys(others, "excluded"))
+        excluded = {index for index, action in actions.items() if action == "excluded"}
+        selected = [rows[index] for index in invoice_indexes if index not in excluded]
+        unique = selected
+    else:
+        excluded = set()
+        selected = invoices
+        after_first = {index for group in groups.values() for index in group[1:]}
+        unique = [rows[index] for index in invoice_indexes if index not in after_first]
 
     def total(column: str, selected: list[dict[str, Any]]) -> str:
         values = (parse_amount(str(row[column])) for row in selected if row[column] != "")
@@ -299,25 +353,28 @@ def summary(results: Sequence[InvoiceFile | dict[str, Any]]) -> dict[str, Any]:
 
     not_summed = {
         column: {
-            "missing": sum(1 for row in invoices if row[column] == ""),
-            "invalid": sum(1 for row in invoices if row[column] != "" and parse_amount(str(row[column])) is None),
+            "missing": sum(1 for row in selected if row[column] == ""),
+            "invalid": sum(1 for row in selected if row[column] != "" and parse_amount(str(row[column])) is None),
         }
         for column in AMOUNT_FIELDS
     }
 
-    return {
+    totals = {
         "files": len(rows),
         "invoices": len(invoices),
         "without_invoice_data": sum(1 for row in rows if row["error"] == NO_INVOICE),
         "errors": sum(1 for row in rows if row["error"] and row["error"] != NO_INVOICE),
-        "duplicates": len(invoices) - len(unique),
+        "duplicates": repeated,
         "buyer_mismatches": sum(1 for row in invoices if BUYER_MISMATCH in row["warnings"]),
-        "amount_without_tax_sum": total("amount_without_tax", invoices),
-        "tax_amount_sum": total("tax_amount", invoices),
-        "total_amount_sum": total("total_amount", invoices),
+        "amount_without_tax_sum": total("amount_without_tax", selected),
+        "tax_amount_sum": total("tax_amount", selected),
+        "total_amount_sum": total("total_amount", selected),
         "total_amount_sum_without_duplicates": total("total_amount", unique),
         "not_summed": not_summed,
     }
+    if exclude_duplicates:
+        totals.update(duplicates_excluded=len(excluded), duplicate_review_groups=review_count)
+    return totals, actions
 
 
 def _read_path(path: Path, limit: int | None = None, guard: PathGuard | None = None) -> list[InvoiceFile]:

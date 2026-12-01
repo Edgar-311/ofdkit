@@ -21,7 +21,7 @@ from typing import IO, Any
 from unicodedata import east_asian_width
 from xml.sax.saxutils import escape
 
-from .batch import InvoiceFile, item_names, problems, summary
+from .batch import InvoiceFile, _summarize, item_names, problems
 from .invoice import Invoice, LineItem, parse_amount
 
 #: Kinds of cell. ``text`` keeps digits as typed; ``money`` and ``number`` are numeric.
@@ -53,9 +53,15 @@ class _Sheet:
     rows: list[tuple[list[_Cell], str | None]]  # cells and the row's fill
 
 
-def write_invoices_xlsx(results: Sequence[InvoiceFile], target: str | Path | IO[bytes]) -> None:
-    """Write the results of :func:`ofdkit.read_invoices` as an Excel workbook."""
-    sheets = [_invoice_sheet(results), _item_sheet(results)]
+def write_invoices_xlsx(
+    results: Sequence[InvoiceFile], target: str | Path | IO[bytes], *, exclude_duplicates: bool = False
+) -> None:
+    """Write an Excel workbook, optionally omitting repeat copies from the totals.
+
+    All files and line items stay in the workbook. When ``exclude_duplicates`` is set,
+    totals are fixed for the whole report according to :func:`ofdkit.batch.summary`.
+    """
+    sheets = [_invoice_sheet(results, exclude_duplicates), _item_sheet(results)]
     _write_workbook(sheets, target)
 
 
@@ -87,35 +93,51 @@ _ITEM_COLUMNS: list[tuple[str, Callable[[LineItem], Any], str]] = [
 ]
 
 
-def _invoice_sheet(results: Sequence[InvoiceFile]) -> _Sheet:
+def _invoice_sheet(results: Sequence[InvoiceFile], exclude_duplicates: bool = False) -> _Sheet:
     header = ["序号", *(name for name, _, _ in _INVOICE_COLUMNS), "提醒", "文件"]
     kinds = [INTEGER, *(kind for _, _, kind in _INVOICE_COLUMNS), TEXT, TEXT]
     rows: list[tuple[list[_Cell], str | None]] = []
+    totals, actions = _summarize(results, exclude_duplicates=exclude_duplicates)
+    action_notes = {
+        "included": "重复组中计入合计的文件",
+        "excluded": "重复文件，未计入合计",
+        "review": "同号文件信息不一致或金额不完整，暂保留，需核对",
+    }
     for number, result in enumerate(results, start=1):
         invoice = result.invoice
         values = [getter(invoice) if invoice else None for _, getter, _ in _INVOICE_COLUMNS]
         cells = [_Cell(number, INTEGER), *(_Cell(v, k) for v, (_, _, k) in zip(values, _INVOICE_COLUMNS))]
-        cells += [_Cell("；".join(problems(result))), _Cell(result.file)]
         found = problems(result)
+        action = actions.get(number - 1)
         if invoice is None:
-            fill = "not_invoice" if found[0].startswith("不是发票") else "error"
-        elif any(problem != "发票号码重复" for problem in found):
+            fill = "not_invoice" if found and found[0].startswith("不是发票") else "error"
+        elif action == "review" or any(problem != "发票号码重复" for problem in found):
             fill = "attention"
         else:
-            fill = "duplicate" if result.duplicate else None
+            fill = "duplicate" if result.duplicate or action else None
+        if action is not None:
+            found.append(action_notes[action])
+        cells += [_Cell("；".join(found)), _Cell(result.file)]
         rows.append((cells, fill))
 
     if results:
-        totals = summary(results)
         money = {name: index for index, name in enumerate(header) if name in ("金额", "税额", "价税合计")}
         sums = {"金额": totals["amount_without_tax_sum"], "税额": totals["tax_amount_sum"], "价税合计": totals["total_amount_sum"]}
         cells = [_Cell(None) for _ in header]
-        cells[0] = _Cell("合计", bold=True)
+        cells[0] = _Cell(
+            f"全表合计（排除 {totals['duplicates_excluded']} 个重复文件）" if exclude_duplicates else "合计",
+            bold=True,
+        )
         for name, index in money.items():
             column = _column_letter(index)
-            cells[index] = _Cell(sums[name], MONEY, formula=f"SUBTOTAL(109,{column}2:{column}{len(results) + 1})", bold=True)
+            formula = None if exclude_duplicates else f"SUBTOTAL(109,{column}2:{column}{len(results) + 1})"
+            cells[index] = _Cell(sums[name], MONEY, formula=formula, bold=True)
         rows.append((cells, None))
-        if totals["duplicates"]:
+        if exclude_duplicates and totals["duplicate_review_groups"]:
+            cells = [_Cell(None) for _ in header]
+            cells[0] = _Cell(f"有 {totals['duplicate_review_groups']} 组同号文件需核对，暂保留其金额（见“提醒”一栏）", bold=True)
+            rows.append((cells, None))
+        elif not exclude_duplicates and totals["duplicates"]:
             cells = [_Cell(None) for _ in header]
             cells[0] = _Cell("合计（重复的发票只算一次）", bold=True)
             cells[money["价税合计"]] = _Cell(totals["total_amount_sum_without_duplicates"], MONEY, bold=True)

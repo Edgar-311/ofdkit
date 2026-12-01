@@ -107,7 +107,11 @@ def summary_text(totals: dict[str, Any]) -> str:
             text += f"\n注意：{label}有 {'、'.join(parts)}，这些没有算进上面的合计。"
     if totals.get("buyer_mismatches"):
         text += f"\n有 {totals['buyer_mismatches']} 张发票的购买方不对（抬头或税号和你指定的不一样），请看“提醒”一栏。"
-    if totals["duplicates"]:
+    if "duplicates_excluded" in totals:
+        text += f"\n有 {totals['duplicates_excluded']} 条重复记录未计入合计，明细保留全部记录。"
+        if totals["duplicate_review_groups"]:
+            text += f"\n有 {totals['duplicate_review_groups']} 组同号发票信息不一致或金额不完整，仍按原记录计算，请人工核对。"
+    elif totals["duplicates"]:
         text += (
             f"\n有 {totals['duplicates']} 个文件和别的文件是同一张发票（发票号码相同），"
             f"重复的只算一次的话，价税合计 {money(totals['total_amount_sum_without_duplicates'])} 元。"

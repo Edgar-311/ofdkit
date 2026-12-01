@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from ofdkit import __version__
 from ofdkit.cli import EXIT_ERROR, EXIT_NO_INVOICE, EXIT_OK, main
@@ -57,6 +58,18 @@ class CliTest(unittest.TestCase):
     def test_text_markdown(self):
         code, out, _ = run("text", self.plain, "--markdown")
         self.assertEqual((code, out), (EXIT_OK, "## 第 1 页\n\n第一页\n\n## 第 2 页\n\n第二页\n"))
+
+    def test_text_pages_and_invalid_range_leaves_existing_report_intact(self):
+        target = self.root / "pages.md"
+        code, _, _ = run("text", self.plain, "--pages", "2", "--markdown", "-o", str(target))
+        self.assertEqual(code, EXIT_OK)
+        expected = "## 第 2 页\n\n第二页\n"
+        self.assertEqual(target.read_text(encoding="utf-8"), expected)
+
+        code, out, err = run("text", self.plain, "--pages", "1-3", "-o", str(target))
+        self.assertEqual((code, out), (EXIT_ERROR, ""))
+        self.assertIn("1 到 2", err)
+        self.assertEqual(target.read_text(encoding="utf-8"), expected)
 
     def test_text_to_file(self):
         target = self.root / "out.txt"
@@ -135,6 +148,33 @@ class CliTest(unittest.TestCase):
         self.assertIn("已保存到", err)
         with zipfile.ZipFile(target) as archive:
             self.assertIn("xl/workbook.xml", archive.namelist())
+
+    def test_batch_keeps_existing_excel_if_writing_fails(self):
+        target = self.root / "汇总.xlsx"
+        target.write_bytes(b"previous report")
+
+        def interrupted(results, stream, **kwargs):
+            stream.write(b"partial workbook")
+            raise OSError("test write failure")
+
+        with patch("ofdkit.xlsx.write_invoices_xlsx", side_effect=interrupted):
+            code, _, err = run("batch", self.plain, "-o", str(target))
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("test write failure", err)
+        self.assertEqual(target.read_bytes(), b"previous report")
+        self.assertEqual(list(self.root.glob(".ofdkit-*.tmp")), [])
+
+    def test_batch_opt_in_duplicate_totals_still_exports_both_csv_rows(self):
+        data = OFDBuilder(custom_data={
+            "发票号码": "00000001", "合计金额": "100.00", "合计税额": "6.00", "价税合计": "106.00",
+            "销售方名称": "测试单位乙", "购买方名称": "测试单位甲", "开票日期": "2026-01-02",
+        }).build([[Text("普通测试文档", 20, 30)]])
+        paths = [self.write("a.ofd", data), self.write("b.ofd", data)]
+        code, out, err = run("batch", *paths, "--exclude-duplicates")
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(len(list(csv.DictReader(io.StringIO(out)))), 2)
+        self.assertIn("价税合计 106.00 元", err)
+        self.assertIn("有 1 条重复记录未计入合计", err)
 
     def test_batch_lists_unreadable_files(self):
         broken = self.write("broken.ofd", b"not an ofd file")

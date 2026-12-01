@@ -6,11 +6,13 @@
 
 A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese fixed-layout format used for e-invoices and official documents): extract text and invoice fields, and use them from AI tools.
 
-> 状态：0.4 版，接口以后可能还会调整。更新记录见 [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md)。
-> Status: 0.4, the API may still change. See the [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md).
+> 状态：0.5 版，更新记录见 [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md)。
+> Status: 0.5. See the [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md).
 
 ## 能做什么 / What it does
 
+- 用桌面窗口选 OFD 文件、逐页读文字，或把发票文件夹和 ZIP 导出到 Excel。文件在本机处理。
+  Open OFD text page by page or export invoices from a folder or ZIP in a local desktop window.
 - 看发票：一条命令显示发票号码、日期、购买方、销售方、金额和明细。
   Show an invoice: number, date, buyer, seller, amounts and line items, with one command.
 - 把一个文件夹里的发票汇总到 Excel，也能直接读税务平台批量下载的 .zip 压缩包。发票号码保持原样（不会变成 2.4E+19），金额可以直接求和，重复的发票会标出来。
@@ -41,6 +43,9 @@ New to the command line? The [Windows beginner guide (Chinese)](https://github.c
 
    如果 Windows 上 `python` 不可用而 `py` 可用，把上述 `python` 换成 `py`；macOS / Linux 通常使用 `python3`。下文的 `ofdkit` 命令也可以写成 `python -m ofdkit`，使用与安装时相同的 Python。
    Use the same Python to install and run. `python -m ofdkit` also works when the `ofdkit` command is not on PATH.
+
+   想用鼠标操作？运行 `python -m ofdkit gui`。在“查看 OFD”选文件，或在“批量导出 Excel”选文件夹或 ZIP。桌面窗口需要 Python 的 Tk 支持，可用 `python -m tkinter` 检查。
+   Run `python -m ofdkit gui` to open the desktop window. Use `python -m tkinter` to check Tk support.
 
 3. 看一张发票（把文件拖进命令行窗口就能填上路径）：
    Show an invoice (drag the file into the terminal window to type its path):
@@ -103,20 +108,29 @@ New to the command line? The [Windows beginner guide (Chinese)](https://github.c
 ofdkit 文件.ofd                              # 看发票，不是发票就显示文字 / show an invoice, or the text
 ofdkit 文件夹或压缩包.zip                     # 发票列表和合计 / list invoices with totals
 ofdkit batch 文件夹 -o 发票汇总.xlsx          # 导出 Excel / export to Excel
+ofdkit batch 文件夹 --exclude-duplicates -o 发票汇总.xlsx  # 合计时排除一致的重复记录
 ofdkit batch 文件夹 -o 发票汇总.csv           # 导出 CSV（给程序用）/ export CSV for programs
 ofdkit 文件夹 --buyer 公司名或税号             # 检查发票抬头 / check the buyer
 ofdkit rename 文件夹                         # 按内容改名（先预览）/ rename after contents (preview first)
 ofdkit text 文件.ofd                         # 提取文字 / print text
+ofdkit text 文件.ofd --pages 1,3-5 --markdown -o 摘录.md    # 提取指定页
 ofdkit invoice 发票.ofd                      # 发票字段（JSON）/ invoice fields as JSON
 ofdkit info 文件.ofd                         # 页数、作者等信息 / pages and metadata
 ofdkit describe 文件.ofd -o 结构.json         # 打码的结构，用于报告问题 / masked structure for bug reports
+ofdkit gui                                  # 打开桌面窗口 / open the desktop window
 ```
 
 `show`、`batch` 和 `rename` 加 `-r` 会连子文件夹一起找。`ofdkit 文件.ofd` 是 `ofdkit show 文件.ofd` 的简写。
 Add `-r` to `show`, `batch` and `rename` to include subfolders. `ofdkit PATH` is short for `ofdkit show PATH`.
 
-导出时请为 `-o` 选择不同于输入文件的路径，保留原 OFD 和 ZIP。程序会拒绝覆盖输入文件或把导出结果保存为 `.ofd`；已有同名汇总表仍会被替换。
-Exports refuse to replace input files or write an `.ofd` file. Existing output reports are still replaced, so use another name to keep an earlier report.
+`--pages 1,3-5` 会按原文顺序提取第 1、3、4、5 页。合用 `--markdown` 时，每节保留原页码，只输出选定页的文字。
+With `--pages`, text or Markdown contains only the selected pages, in the original order.
+
+`--exclude-duplicates` 只影响金额合计。带有相同发票标识且关键信息和金额一致的记录只计一次。信息冲突或金额不全的组会全部保留在合计中，请人工核对。使用该选项时，Excel 显示整表合计，筛选时合计数不变。Excel 和 CSV 都保留所有行，CSV 的合计显示在命令行提示中。
+With `--exclude-duplicates`, matching copies count once in totals. Conflicting or incomplete groups stay in totals for review. Excel shows a fixed whole-report total. Excel and CSV keep all rows.
+
+导出结果请使用新文件名，保留原 OFD 和 ZIP。程序会检查输出路径，只有新文件保存完整才会替换同名旧报表。
+Exports protect the source and replace an existing report only after the new file has been written in full.
 
 `ofdkit invoice` 的输出示例（数据是虚构的）/ Example output (fictional data):
 

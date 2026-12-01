@@ -140,6 +140,49 @@ class DuplicateTest(unittest.TestCase):
         self.assertEqual(summary(rows), summary(results))
         self.assertEqual(summary(rows)["without_invoice_data"], 1)
 
+    def test_opt_in_excludes_matching_amounts_only_from_the_sums(self):
+        results = self.read(
+            invoice_ofd("00000001", "10.00"),
+            invoice_ofd("00000001", "10.0"),
+            invoice_ofd("00000002", "5.00"),
+        )
+        rows = [batch.invoice_row(result) for result in results]
+        self.assertEqual(summary(results)["total_amount_sum"], "25.00")
+        totals = summary(results, exclude_duplicates=True)
+        self.assertEqual((totals["files"], totals["invoices"], totals["duplicates"]), (3, 3, 1))
+        self.assertEqual((totals["duplicates_excluded"], totals["duplicate_review_groups"]), (1, 0))
+        self.assertEqual(totals["amount_without_tax_sum"], "15.00")
+        self.assertEqual(totals["tax_amount_sum"], "0.00")
+        self.assertEqual(totals["total_amount_sum"], "15.00")
+        self.assertEqual(totals["total_amount_sum_without_duplicates"], "15.00")
+        self.assertEqual(totals, summary(rows, exclude_duplicates=True))
+        self.assertEqual(rows, [batch.invoice_row(result) for result in results])
+
+    def test_opt_in_preserves_entire_groups_needing_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            incomplete = OFDBuilder(custom_data={"发票号码": "00000003", "价税合计": "4.00"}).build(
+                [[Text("普通文档", 20, 30)]]
+            )
+            docs = [
+                invoice_ofd("00000001", "10.00"),
+                invoice_ofd("00000001", "10.00"),
+                invoice_ofd("00000001", "11.00"),
+                invoice_ofd("00000002", "5.00"),
+                invoice_ofd("00000002", "5.00", seller="测试单位丙"),
+                incomplete,
+                incomplete,
+            ]
+            paths = []
+            for index, data in enumerate(docs):
+                path = root / f"{index}.ofd"
+                path.write_bytes(data)
+                paths.append(path)
+            totals = summary(batch.read_invoice_files(paths), exclude_duplicates=True)
+        self.assertEqual((totals["duplicates_excluded"], totals["duplicate_review_groups"]), (0, 3))
+        self.assertEqual(totals["total_amount_sum"], "49.00")
+        self.assertEqual(totals["not_summed"]["amount_without_tax"], {"missing": 2, "invalid": 0})
+
 
 class TextTest(unittest.TestCase):
     def test_item_names(self):
