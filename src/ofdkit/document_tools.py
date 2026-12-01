@@ -92,25 +92,31 @@ def _validate_search(query: str, max_hits: int, max_documents: int, max_pages: i
 def search_documents(
     query: str, paths: str | Path | Iterable[str | Path], *, recursive: bool = False, case_sensitive: bool = False,
     max_hits: int = 100, max_documents: int = 1000, max_pages: int = 2000, guard: PathGuard | None = None,
+    include_source: bool = False,
 ) -> dict[str, Any]:
-    """Search literal text in OFD files and ZIP members, with explicit work limits."""
+    """Search literal text in OFD files and ZIP members, with explicit work limits.
+
+    Set ``include_source`` to return the physical source path and optional ZIP member
+    label separately. The display label ``file`` alone is not a path to open.
+    """
     _validate_search(query, max_hits, max_documents, max_pages)
     if isinstance(paths, (str, Path)):
         paths = [paths]
     sources, missing = find_ofd_files(paths, recursive=recursive, guard=guard)
-    return _search(query, sources, missing, case_sensitive, max_hits, max_documents, max_pages, guard)
+    return _search(query, sources, missing, case_sensitive, max_hits, max_documents, max_pages, guard,
+                   include_source=include_source)
 
 
 def _search(
     query: str, sources: list[Path], missing: list[str], case_sensitive: bool, max_hits: int, max_documents: int,
-    max_pages: int, guard: PathGuard | None,
+    max_pages: int, guard: PathGuard | None, *, include_source: bool = False,
 ) -> dict[str, Any]:
     matches: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = [{"file": path, "page": None, "error": "path does not exist"} for path in missing]
     warnings: list[dict[str, str]] = []
     counts = {"documents": 0, "pages": 0}
 
-    def search_input(document: OFDDocument, label: str) -> None:
+    def search_input(document: OFDDocument, label: str, path: Path, member: str | None) -> None:
         for page in document.pages:
             if counts["pages"] >= max_pages or len(matches) >= max_hits:
                 break
@@ -125,7 +131,10 @@ def _search(
             for line, start, end, full_line in iter_line_hits(content, query, case_sensitive=case_sensitive):
                 left, right = max(0, start - 40), min(len(full_line), end + 50)
                 excerpt = ("…" if left else "") + full_line[left:right] + ("…" if right < len(full_line) else "")
-                matches.append({"file": label, "page": page.index + 1, "line": line, "column": start + 1, "text": excerpt})
+                hit = {"file": label, "page": page.index + 1, "line": line, "column": start + 1, "text": excerpt}
+                if include_source:
+                    hit.update(source_path=str(path), archive_member=member)
+                matches.append(hit)
                 if len(matches) == max_hits:
                     break
         warnings.extend({"file": label, "warning": warning} for warning in document.warnings[:20])
@@ -142,7 +151,7 @@ def _search(
                 else:
                     try:
                         with open_document_source(item.source, guard) as document:
-                            search_input(document, item.file)
+                            search_input(document, item.file, path, item.member)
                     except (OSError, OFDError) as exc:
                         errors.append({"file": item.file, "page": None, "error": str(exc)})
                 if counts["pages"] >= max_pages or len(matches) >= max_hits:

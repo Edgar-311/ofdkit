@@ -18,6 +18,14 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Added
 
+- Desktop search across OFD files, folders and ZIP archives, with match snippets,
+  page references and an original-page jump for standalone OFD files.
+- `ofdkit review-diff` compares saved JSON review reports and flags newly observed,
+  persistent, resolved and unconfirmed findings. Incomplete comparisons do not mark
+  issues as resolved.
+- `ofdkit doctor --file` and the desktop diagnostic button check page readability and
+  text availability. The JSON report omits source paths, document contents, metadata
+  and raw error details.
 - Windows x64 portable desktop ZIP with a bundled Python and Tk, a launch self-test,
   and a SHA-256 checksum. CI builds the ZIP and releases attach it automatically.
 - The offline `demo` reads a bundled three-page sample. `doctor` reports the package,

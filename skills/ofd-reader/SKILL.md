@@ -38,6 +38,7 @@ and either uv or pip.
 | A quick look at an invoice or a folder, in Chinese | `uvx ofdkit show PATH` |
 | Check that invoices are made out to their company (发票抬头) | add `--buyer NAME --buyer TAX_ID` to `show` or `batch` |
 | Find records that need manual review | `uvx ofdkit review FOLDER --only-issues -o 复核.xlsx` |
+| Compare two saved JSON reviews from the same scan scope | `uvx ofdkit review-diff OLD.json NEW.json --format json` |
 | Rename invoice files after their contents | `uvx ofdkit rename FOLDER` (preview), then `--apply` |
 | Page count, size, author, whether it is an invoice | `uvx ofdkit info FILE.ofd --json` |
 
@@ -68,6 +69,8 @@ partial result; read its manifest. `2` indicates an error.
 - `review` checks the consistency of extracted fields. Read its findings before adding
   totals or treating a record as complete. `search` has hit, file and page limits;
   check `limits_reached` and `errors` before reporting that a term was absent.
+- `review-diff` tracks findings in saved reviews. Keep scan settings and path style
+  consistent, and report the unconfirmed group separately from resolved findings.
 - ofdkit reports what a file contains. It does not verify that an invoice is genuine;
   say so if the user asks whether an invoice is real, and point them to the official
   verification service of the State Taxation Administration (国家税务总局全国增值税发票查验平台).
@@ -78,6 +81,8 @@ partial result; read its manifest. `2` indicates an error.
   https://github.com/Edgar-311/ofdkit/issues. Ask the user to look through the file
   before posting it; masking is a best effort.
   Never upload the user's real file anywhere.
+- For a smaller diagnostic report, `uvx ofdkit doctor --file FILE.ofd -o diagnostic.json`
+  includes versions and page-reading outcomes without source paths or file contents.
 
 ## Privacy
 

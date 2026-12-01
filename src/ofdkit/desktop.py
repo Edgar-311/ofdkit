@@ -92,12 +92,19 @@ class _Window:
 
         layout = ttk.Frame(root, padding=(18, 12, 18, 10))
         layout.pack(fill="both", expand=True)
-        ttk.Label(layout, text="OFD 文件工具", font=self.heading_font).pack(anchor="w", pady=(0, 8))
+        header = ttk.Frame(layout)
+        header.pack(fill="x", pady=(0, 8))
+        ttk.Label(header, text="OFD 文件工具", font=self.heading_font).pack(side="left")
+        self.diagnostic_button = ttk.Button(header, text="保存诊断…", command=self._choose_diagnostic_destination)
+        self.diagnostic_button.pack(side="right")
 
         self.tabs = ttk.Notebook(layout)
         self.tabs.pack(fill="both", expand=True)
         self._add_preview_tab()
         self._add_batch_tab()
+        from .desktop_search import SearchTab
+
+        self.cross_search = SearchTab(self)
 
         footer = ttk.Frame(layout)
         footer.pack(fill="x", pady=(8, 0))
@@ -268,19 +275,27 @@ class _Window:
         area.configure(state="disabled")
 
     def _shortcut_open(self, _event: tk.Event) -> str:
-        self._choose_document()
+        if self.tabs.select() == str(self.cross_search.tab):
+            self.cross_search.choose_source(folder=False)
+        else:
+            self._choose_document()
         return "break"
 
     def _shortcut_find(self, _event: tk.Event) -> str:
         if not self.busy:
-            widget = self.filter_entry if self.tabs.select() == str(self.batch_tab) else self.search_entry
+            tab = self.tabs.select()
+            if tab == str(self.cross_search.tab):
+                widget = self.cross_search.entry
+            else:
+                widget = self.filter_entry if tab == str(self.batch_tab) else self.search_entry
             widget.focus_set()
         return "break"
 
     def _shortcut_save(self, _event: tk.Event) -> str:
-        if self.tabs.select() == str(self.batch_tab):
+        tab = self.tabs.select()
+        if tab == str(self.batch_tab):
             self._choose_batch_destination()
-        else:
+        elif tab == str(self.reader_tab):
             self._choose_text_destination()
         return "break"
 
@@ -309,9 +324,37 @@ class _Window:
     def _choose_sample(self) -> None:
         self._start("正在打开内置样例…", sample_preview, self._preview_ready)
 
-    def _preview_ready(self, preview: Preview) -> None:
+    def _choose_diagnostic_destination(self) -> None:
+        if self.busy:
+            return
+        source = self.preview.source if self.preview is not None else None
+        name = filedialog.asksaveasfilename(
+            parent=self.root, title="保存不含文件名和正文的诊断报告", initialfile="ofdkit-诊断.json",
+            defaultextension=".json", filetypes=[("JSON 诊断报告", "*.json")],
+        )
+        if not name:
+            return
+
+        def save() -> Path:
+            from .onboarding import diagnostic_destination, diagnostic_report, write_diagnostic_report
+
+            target = diagnostic_destination(name, source)
+            return write_diagnostic_report(diagnostic_report(source=source), target)
+
+        self._start("正在生成诊断…", save, self._saved)
+
+    def _open_search_page(self, source: Path, page: int) -> None:
+        def show(preview: Preview) -> None:
+            self.tabs.select(self.reader_tab)
+            self._preview_ready(preview, page=page)
+            if page > len(preview.pages):
+                self.status.set("搜索时的页码已不存在。文件可能已更改，请重新搜索。")
+
+        self._start(f"正在打开原文第 {page} 页…", lambda: read_preview(source), show)
+
+    def _preview_ready(self, preview: Preview, *, page: int = 1) -> None:
         self.preview = preview
-        self.page_index = 0
+        self.page_index = page - 1 if 1 <= page <= len(preview.pages) else 0
         self.export_pages.set("")
         self.search_query.set("")
         self._clear_hits()
@@ -637,6 +680,7 @@ class _Window:
         reader = active and bool(pages)
         batch = active and self.batch is not None
         states = (
+            (self.diagnostic_button, active),
             (self.open_file, active), (self.open_sample, active), (self.recent_button, active and bool(self.recent_files)),
             (self.previous_page, reader and self.page_index > 0),
             (self.next_page, reader and self.page_index + 1 < len(pages)),
@@ -653,6 +697,7 @@ class _Window:
         )
         for widget, enabled in states:
             widget.state(["!disabled" if enabled else "disabled"])
+        self.cross_search.sync(active)
 
     def _close(self) -> None:
         if self.busy:

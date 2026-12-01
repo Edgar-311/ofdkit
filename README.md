@@ -13,6 +13,8 @@ A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese 
 
 - Windows x64 用户可下载便携包，解压后双击运行。桌面窗口可搜索文字、跳页、选页保存，并筛选批量结果。
   Windows x64 users can extract and launch the portable app. Search text, jump to pages, save selected pages, and filter batch results.
+- 桌面的跨文件搜索可以查一个 OFD 文件、文件夹或 ZIP。结果显示原页码、行号和原文片段。
+  Desktop search finds text across an OFD file, folder or ZIP and shows page and line references.
 - 用桌面窗口选 OFD 文件、逐页读文字，或把发票文件夹和 ZIP 导出到 Excel。文件在本机处理。
   Open OFD text page by page or export invoices from a folder or ZIP in a local desktop window.
 - 看发票：一条命令显示发票号码、日期、购买方、销售方、金额和明细。
@@ -27,6 +29,8 @@ A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese 
   Search across files, export page data and positioned text runs, or bundle a batch of text exports in a ZIP.
 - 按日期、购销方和问题筛选发票，检查金额与明细的一致性，导出单独的复核表。
   Filter invoice review by date, party and issue, check extracted amounts, and export a review workbook.
+- 对比两次保存的复核结果，查看新发现、仍存在和已处理的问题。
+  Compare two saved review reports to track new, persistent and resolved findings.
 - 给程序和 AI 用：发票字段输出 JSON，提供 MCP 服务器、Agent Skill 和 MarkItDown 插件。
   For programs and AI: invoice fields as JSON, an MCP server, an Agent Skill and a MarkItDown plugin.
 - 只用 Python 标准库，没有任何第三方依赖；能读很多不规范的文件（路径写法不对、编码不对、XML 前缀错误等）。
@@ -133,8 +137,10 @@ ofdkit search "付款条件" 文件夹 -r              # 跨文件查文字，�
 ofdkit pages 文件.ofd --pages 2-4 --runs -o 页面.json  # 导出页号、文字、尺寸和坐标
 ofdkit export-text 文件夹 -r --markdown -o 文本.zip   # 批量导出文字和文件索引
 ofdkit review 文件夹 --only-issues -o 复核.xlsx       # 把需要人工核对的记录单独列出
+ofdkit review-diff 上次.json 本次.json               # 比较两次复核结果
 ofdkit demo                                  # 试读内置样例 / read the included example
 ofdkit doctor                                # 检查安装和样例 / check this installation
+ofdkit doctor --file 文件.ofd -o 诊断.json           # 输出不含文件路径和正文的读取诊断
 ```
 
 搜索和逐页导出的参数见[文档工具指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/document-tools.zh-CN.md)。

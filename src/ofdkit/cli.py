@@ -40,7 +40,7 @@ EXIT_ERROR = 2
 CSV_COLUMNS = COLUMNS
 
 COMMANDS = ("show", "info", "text", "invoice", "batch", "rename", "describe", "gui", "mcp",
-            "demo", "doctor", "export-text", "search", "pages", "review")
+            "demo", "doctor", "export-text", "search", "pages", "review", "review-diff")
 
 EXAMPLES = """\
 例子 / examples:
@@ -126,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     mcp = commands.add_parser("mcp", help='启动给 AI 工具用的 MCP 服务器（需要安装 "ofdkit[mcp]"）')
     mcp.add_argument("--root", metavar="文件夹", help="只允许读取这个文件夹里的文件")
 
-    from . import document_tools, onboarding, review, text_bundle
+    from . import document_tools, onboarding, review, review_diff, text_bundle
 
     demo = commands.add_parser("demo", help="用内置的普通 OFD 样例试用，支持离线运行")
     mode = demo.add_mutually_exclusive_group()
@@ -137,9 +137,11 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", help="检查安装、内置样例、桌面支持和可选功能")
     doctor.add_argument("--json", action="store_true", help="以 JSON 输出检查结果")
     doctor.add_argument("--check-window", action="store_true", help="实际尝试初始化桌面窗口")
+    doctor.add_argument("--file", metavar="OFD", help="检查这个文件，诊断结果不含文件名或原文")
+    doctor.add_argument("-o", "--output", metavar="JSON", help="将诊断结果保存到 .json 文件")
     doctor.set_defaults(handler=onboarding.run_doctor)
 
-    for module in (document_tools, review, text_bundle):
+    for module in (document_tools, review, review_diff, text_bundle):
         for name, handler in module.register_commands(commands).items():
             commands.choices[name].set_defaults(handler=handler)
     return parser
