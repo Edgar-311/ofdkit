@@ -300,8 +300,8 @@ ofdkit describe 文件.ofd -o 结构.json
 
 - 只读取 OFD，不生成、不修改发票。
   Reads OFD only. It never creates or modifies invoices.
-- 本项目大部分代码由 AI（Claude）编写，维护者负责决定方向和批准发布。
-  Most code is written with AI assistance (Claude). The maintainer sets the direction and approves releases.
+- 本项目由 Edgar-311 维护，开发过程使用了 AI 辅助。
+  Edgar-311 maintains the project. Development uses AI assistance.
 
 ## 许可证 / License
 
