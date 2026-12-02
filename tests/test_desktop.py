@@ -13,6 +13,7 @@ from unittest.mock import patch
 from ofdkit import desktop, desktop_data
 from ofdkit.export_output import OutputPathError
 
+from ._native_tk import isolated_on_macos
 from .ofdbuilder import OFDBuilder, Text, zip_parts
 
 
@@ -116,6 +117,7 @@ class DesktopTest(unittest.TestCase):
 
 
 class WindowTest(unittest.TestCase):
+    @isolated_on_macos
     def test_reusable_window_search_then_filter_and_export(self):
         if desktop.tk is None:
             self.skipTest("Tkinter is unavailable")

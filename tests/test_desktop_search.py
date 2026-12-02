@@ -10,6 +10,7 @@ from unittest.mock import patch
 from ofdkit import desktop
 from ofdkit.document_tools import search_documents
 
+from ._native_tk import isolated_on_macos
 from .ofdbuilder import OFDBuilder, Text, zip_parts
 
 
@@ -33,6 +34,7 @@ class SearchSourcesTest(unittest.TestCase):
 
 
 class DesktopSearchTest(unittest.TestCase):
+    @isolated_on_macos
     def test_folder_search_opens_original_page_and_zip_hit_can_be_copied(self):
         if desktop.tk is None:
             self.skipTest("Tkinter is unavailable")

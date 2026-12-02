@@ -17,6 +17,10 @@ installed, the server's junction check must pass too. A missing or skipped requi
 check fails the job, even when unittest otherwise reports OK. On Linux and macOS,
 the Windows-only tests may skip normally. Other skip reasons remain visible in JSON.
 
+On macOS, each native Tk smoke test runs in a separate Python process because opening
+a second Tk root in a single process can hang on Aqua. The child reports a real skip
+if no display is available. A hang fails the test after 45 seconds.
+
 Set `OFD_SAMPLES_DIR` to a checkout of `Edgar-311/ofd-samples` to include the shared
 sample checks. MCP and MarkItDown tests require the respective optional dependencies;
 openpyxl is only used to read back the Excel files in tests.
