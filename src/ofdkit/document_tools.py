@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ._guard import PathGuard
-from ._sources import iter_document_inputs, open_document_source
+from ._sources import EMPTY_ARCHIVE, iter_document_inputs, open_document_source
 from .batch import find_ofd_files
 from .document import OFDDocument
 from .errors import OFDError
@@ -145,7 +145,9 @@ def _search(
             break
         with closing(iter_document_inputs(path, remaining, guard)) as inputs:
             for item in inputs:
-                counts["documents"] += 1
+                # A ZIP with no OFD members is a diagnostic, not an attempted document.
+                if item.error != EMPTY_ARCHIVE:
+                    counts["documents"] += 1
                 if item.source is None:
                     errors.append({"file": item.file, "page": None, "error": item.error})
                 else:
