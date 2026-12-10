@@ -55,6 +55,36 @@ class DocumentToolsTest(unittest.TestCase):
         self.assertEqual(report["matches"], [])
         self.assertEqual(report["limits_reached"], ["pages"])
 
+    def test_search_cli_empty_archives_do_not_use_the_document_limit(self):
+        empty = self.root / "empty.zip"
+        notes = self.root / "notes.zip"
+        empty.write_bytes(zip_parts({}))
+        notes.write_bytes(zip_parts({"notes.txt": b"ordinary text"}))
+        copies = self.root / "copies.zip"
+        copies.write_bytes(zip_parts({"b.ofd": self.document.read_bytes(), "a.ofd": self.document.read_bytes()}))
+        code, out, err = run("search", "欢迎", str(notes), str(empty), str(copies), str(self.document),
+                             "--max-documents", "1", "--format", "json")
+        self.assertEqual((code, err), (0, ""))
+        report = json.loads(out)
+        self.assertEqual((report["documents_checked"], report["pages_checked"]), (1, 3))
+        self.assertEqual([hit["file"] for hit in report["matches"]], [str(copies / "a.ofd")])
+        self.assertEqual(report["limits_reached"], ["documents"])
+        self.assertEqual(report["errors"], [
+            {"file": str(path), "page": None, "error": "no .ofd files in this ZIP archive"} for path in (notes, empty)
+        ])
+
+    def test_unreadable_document_or_zip_still_consumes_one_search_slot(self):
+        for name, payload in (("bad.ofd", b"not a document"), ("bad.zip", b"not a ZIP"),
+                              ("bad-member.zip", zip_parts({"bad.ofd": b"not a document"}))):
+            with self.subTest(name=name):
+                bad = self.root / name
+                bad.write_bytes(payload)
+                report = search_documents("欢迎", [bad, self.document], max_documents=1)
+                self.assertEqual((report["documents_checked"], report["pages_checked"]), (1, 0))
+                self.assertEqual(report["matches"], [])
+                self.assertEqual(report["limits_reached"], ["documents"])
+                self.assertEqual(len(report["errors"]), 1)
+
     def test_broken_page_and_missing_file_are_reported_without_losing_matches(self):
         self.parts["Doc_0/Pages/Page_0/Content.xml"] = b"<broken"
         self.document.write_bytes(zip_parts(self.parts))

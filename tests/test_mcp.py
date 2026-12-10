@@ -102,6 +102,21 @@ class InProcessTest(_Files):
         matches = result.structured_content["matches"]
         self.assertEqual([(Path(hit["file"]).name, hit["page"], hit["line"]) for hit in matches], [("plain.ofd", 2, 1)])
 
+    def test_search_reports_an_empty_archive_without_counting_a_document(self):
+        from .ofdbuilder import zip_parts
+
+        empty = self.root / "notes.zip"
+        empty.write_bytes(zip_parts({"notes.txt": b"ordinary text"}))
+        result = self.call("search_ofd_text", {"path": str(empty), "query": "sample"}, root=self.root)
+        self.assertFalse(result.is_error)
+        report = result.structured_content
+        self.assertEqual((report["documents_checked"], report["pages_checked"]), (0, 0))
+        self.assertEqual(report["matches"], [])
+        self.assertEqual(report["limits_reached"], [])
+        self.assertEqual(report["errors"], [
+            {"file": str(empty), "page": None, "error": "no .ofd files in this ZIP archive"},
+        ])
+
     def test_structured_pages_limit_and_transparent_text_truncation(self):
         from unittest.mock import patch
 
