@@ -18,6 +18,18 @@ from ._native_tk import isolated_on_macos
 from .ofdbuilder import OFDBuilder, Text, zip_parts
 
 
+def mixed_archive():
+    """250 readable fixtures of mixed types, followed by an unreadable 251st file."""
+    ordinary = OFDBuilder().build([[Text("普通练习文档", 10, 20)]])
+    fields = {"发票号码": "00000001", "开票日期": "2026-01-02", "合计金额": "1.00", "合计税额": "0.00", "价税合计": "1.00",
+              "购买方名称": "虚构买方", "销售方名称": "虚构卖方"}
+    invoice = OFDBuilder(custom_data=fields).build([[Text("字段测试", 10, 20)]])
+    incomplete = OFDBuilder(custom_data={"发票号码": "00000002"}).build([[Text("缺少字段的测试文档", 10, 20)]])
+    docs = {f"{index:03}-普通.ofd": ordinary for index in range(247)}
+    docs.update({"247-带字段.ofd": invoice, "248-缺字段.ofd": incomplete, "249-副本.ofd": invoice, "250-空.ofd": b""})
+    return zip_parts(docs)
+
+
 class DesktopTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -140,6 +152,20 @@ class DesktopTest(unittest.TestCase):
                 with self.assertRaises(OutputPathError):
                     desktop_data.save_batch(batch, batch.sources[0])
 
+    def test_read_failure_count_matches_the_whole_batch_filter(self):
+        archive = self.root / "练习.zip"
+        archive.write_bytes(mixed_archive())
+        batch = desktop_data.scan_batch(archive, False, "", True)
+        self.assertEqual(batch.count_text, "整批 251 条，读取失败 1 条")
+        failed = desktop_data.select_batch_rows(batch.rows, status="读取失败")
+        self.assertEqual(batch.read_failures, len(failed))
+        self.assertEqual(failed, [batch.rows[250]])
+        for status, expected in (("普通文档", 247), ("重复号码", 2), ("数据提醒", 1)):
+            self.assertEqual(len(desktop_data.select_batch_rows(batch.rows, status=status)), expected)
+        sample = desktop_data.scan_invoice_sample("", False)
+        self.assertEqual(sample.read_failures, 0)
+        self.assertEqual(desktop_data.select_batch_rows(sample.rows, status="读取失败"), [])
+
     def test_bundled_sample_opens_without_selecting_user_files(self):
         demo = desktop_data.sample_preview()
         self.assertIsNone(demo.source)
@@ -148,8 +174,7 @@ class DesktopTest(unittest.TestCase):
 
 
 class WindowTest(unittest.TestCase):
-    @isolated_on_macos
-    def test_reusable_window_search_then_filter_and_export(self):
+    def _open_window(self):
         if desktop.tk is None:
             self.skipTest("Tkinter is unavailable")
         try:
@@ -171,6 +196,11 @@ class WindowTest(unittest.TestCase):
             self.assertFalse(window.busy, "desktop worker did not finish")
             error_shown.assert_not_called()
 
+        return root, desktop._Window(root), wait
+
+    @isolated_on_macos
+    def test_reusable_window_search_then_filter_and_export(self):
+        root, window, wait = self._open_window()
         with tempfile.TemporaryDirectory() as directory:
             files = Path(directory)
             source = files / "样例.ofd"
@@ -178,7 +208,6 @@ class WindowTest(unittest.TestCase):
             invoice = OFDBuilder(custom_data={"发票号码": "00000001", "价税合计": "3.00"}).build([[Text("测试文档", 10, 20)]])
             archive = files / "批量.zip"
             archive.write_bytes(zip_parts({"带字段.ofd": invoice, "普通.ofd": source.read_bytes()}))
-            window = desktop._Window(root)
             window.open_path(source)
             wait(window)
             window.search_query.set("复核测试")
@@ -239,3 +268,72 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(window.buyer.get(), "原核对条件")
             self.assertTrue(window.exclude_duplicates.get())
             self.assertEqual(window.source, archive)
+
+    @isolated_on_macos
+    def test_failure_shortcut_uses_all_pages_and_does_not_leak_across_sources(self):
+        _, window, wait = self._open_window()
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            mixed = directory / "混合练习.zip"
+            mixed.write_bytes(mixed_archive())
+            clean = directory / "普通文档.zip"
+            doc = OFDBuilder().build([[Text("不是票据", 10, 20)]])
+            clean.write_bytes(zip_parts({"普通.ofd": doc}))
+
+            def check(path):
+                window.open_path(path)
+                self.assertIn("disabled", window.only_read_failures.state())
+                self.assertNotIn("整批", window.batch_count.get())
+                window.check_batch.invoke()
+                wait(window)
+
+            check(mixed)
+            original = "整批 251 条，读取失败 1 条"
+            self.assertIn(original, window.status.get())
+            self.assertIn(original, window.batch_count.get())
+            self.assertEqual(len(window.batch_table.get_children()), 250)
+            window.next_batch.invoke()
+            self.assertIn("251–251", window.batch_count.get())
+            self.assertIn(original, window.batch_count.get())
+            window.filter_query.set("带字段")
+            window._apply_filter()
+            self.assertEqual(len(window.filtered_rows), 1)
+            self.assertIn(original, window.batch_count.get())
+            window.only_read_failures.invoke()
+            self.assertEqual(window.filter_query.get(), "")
+            self.assertEqual(window.filter_status.get(), "读取失败")
+            self.assertEqual(window.batch_page, 0)
+            self.assertEqual(len(window.filtered_rows), 1)
+            self.assertEqual(Path(window.filtered_rows[0].file).name, "250-空.ofd")
+
+            for button, count in ((window.export_filtered, 1), (window.export_all, 251)):
+                target = directory / f"{count}.csv"
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(target)):
+                    button.invoke()
+                wait(window)
+                with target.open(encoding="utf-8-sig", newline="") as stream:
+                    rows = list(csv.DictReader(stream))
+                self.assertEqual(len(rows), count)
+                self.assertTrue(rows[-1]["file"].endswith("250-空.ofd"))
+            window.clear_filters.invoke()
+            window._apply_filter()
+            self.assertEqual(len(window.filtered_rows), 251)
+            self.assertEqual(len(window.batch_table.get_children()), 250)
+
+            window.only_read_failures.invoke()
+            check(clean)
+            self.assertEqual(window.filter_status.get(), "全部记录")
+            self.assertEqual(len(window.filtered_rows), 1)
+            self.assertIn("整批 1 条，读取失败 0 条", window.batch_count.get())
+            self.assertIn("disabled", window.only_read_failures.state())
+            check(mixed)
+            window.only_read_failures.invoke()
+            window.try_invoice_sample.invoke()
+            wait(window)
+            self.assertEqual(window.batch.count_text, "整批 3 条，读取失败 0 条")
+            self.assertIn(window.batch.count_text, window.status.get())
+            self.assertIn("disabled", window.only_read_failures.state())
+            self.assertEqual(len(window.filtered_rows), 3)
+            check(mixed)
+            self.assertEqual(len(window.filtered_rows), 251)
+            self.assertIn(original, window.batch_count.get())

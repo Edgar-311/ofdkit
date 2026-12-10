@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ofdkit"
-version = "0.6.0"
+version = "0.6.1"
 description = "Read and search OFD documents (GB/T 33190), extract Chinese e-invoices, and review or export results."
 readme = "README.md"
 license = "Apache-2.0"
