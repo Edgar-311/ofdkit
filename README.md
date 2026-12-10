@@ -4,14 +4,14 @@
 
 用 Windows 把一批 OFD 电子发票汇总到 Excel，不用逐张抄票号和金额。ofdkit 在本机读取发票文件夹或 ZIP，导出“发票”和“明细”两张表，标出重复号码，保留长票号开头的 0。
 
-**先用虚构发票试一次：**在 [Windows 发布页](https://github.com/Edgar-311/ofdkit/releases)选择支持“试用发票样例”的版本（v0.5.1 及以前没有此入口），下载 `ofdkit-*-windows-x64.zip`，完整解压后双击 `ofdkit.exe`。打开“批量复核”，点“试用发票样例”，看到 3 条记录后点“导出全部…”。不用准备自己的发票，也不用安装 Python。[桌面操作指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md)
+**先用虚构发票试一次：**在 [Windows 发布页](https://github.com/Edgar-311/ofdkit/releases)选择 v0.6.0 或更新版本，下载 `ofdkit-*-windows-x64.zip`，完整解压后双击 `ofdkit.exe`。打开“批量复核”，点“试用发票样例”，看到 3 条记录后点“导出全部…”。不用准备自己的发票，也不用安装 Python。[桌面操作指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md)
 
 ofdkit 也可用作 Python 工具，读取 OFD 文字、提取发票字段或接入 AI。
 
 A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese fixed-layout format used for e-invoices and official documents): extract text and invoice fields, and use them from AI tools.
 
-> 状态：0.5 版，更新记录见 [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md)。
-> Status: 0.5. See the [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md).
+> 状态：0.6 版，更新记录见 [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md)。
+> Status: 0.6. See the [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md).
 
 ## 能做什么 / What it does
 
