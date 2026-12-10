@@ -2,7 +2,11 @@
 
 <!-- mcp-name: io.github.Edgar-311/ofdkit -->
 
-轻量的 Python 工具，用来读取 OFD 文件，提取里面的文字和发票字段，并能接入 AI 工具。OFD 是中国的国家标准版式文档格式（GB/T 33190），常见于电子发票和公文。
+用 Windows 把一批 OFD 电子发票汇总到 Excel，不用逐张抄票号和金额。ofdkit 在本机读取发票文件夹或 ZIP，导出“发票”和“明细”两张表，标出重复号码，保留长票号开头的 0。
+
+**先用虚构发票试一次：**在 [Windows 发布页](https://github.com/Edgar-311/ofdkit/releases)选择支持“试用发票样例”的版本（v0.5.1 及以前没有此入口），下载 `ofdkit-*-windows-x64.zip`，完整解压后双击 `ofdkit.exe`。打开“批量复核”，点“试用发票样例”，看到 3 条记录后点“导出全部…”。不用准备自己的发票，也不用安装 Python。[桌面操作指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md)
+
+ofdkit 也可用作 Python 工具，读取 OFD 文字、提取发票字段或接入 AI。
 
 A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese fixed-layout format used for e-invoices and official documents): extract text and invoice fields, and use them from AI tools.
 
@@ -38,8 +42,8 @@ A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese 
 
 ## 快速上手 / Quick start
 
-Windows x64 可在 [GitHub 发布页](https://github.com/Edgar-311/ofdkit/releases/latest) 下载 `ofdkit-*-windows-x64.zip`。完整解压后双击 `ofdkit.exe`，然后点“试用样例”开始。命令行、Python 库和 AI 接入可按下面的方法安装。
-On Windows x64, download the portable ZIP, extract it, and open `ofdkit.exe`. Use the Python package for the CLI, library and AI integrations.
+只用鼠标导出 Excel，按页首的便携版步骤即可。想读一份普通 OFD，可在“查看 OFD”里点“试用样例”，打开三页阅读样例。下面的安装步骤适用于命令行、Python 库和 AI 接入。
+On Windows x64, use the portable app to try the invoice-to-Excel example. The separate sample in the OFD viewer is for reading text. Install the Python package for the CLI, library or AI integrations.
 
 第一次用命令行？先看 [Windows 新手指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/quickstart.zh-CN.md)：包含普通测试样例、带空格的路径写法、Excel 输出位置和常见报错处理。
 New to the command line? The [Windows beginner guide (Chinese)](https://github.com/Edgar-311/ofdkit/blob/main/docs/quickstart.zh-CN.md) includes a synthetic sample and troubleshooting.

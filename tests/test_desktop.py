@@ -6,6 +6,7 @@ import io
 import tempfile
 import time
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -109,6 +110,36 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual([(row["invoice_number"], row["seller_name"]) for row in rows], [("00000001", "'=2+2")])
         self.assertEqual(len(batch.rows), 3)
 
+    def test_invoice_practice_exports_text_numbers_and_consistent_duplicate(self):
+        ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        for exclude, expected in ((False, "265.00"), (True, "159.00")):
+            with self.subTest(exclude=exclude):
+                batch = desktop_data.scan_invoice_sample("", exclude)
+                self.assertEqual([row.number for row in batch.rows], [
+                    "00000000000000000001", "00000000000000000002", "00000000000000000001",
+                ])
+                self.assertEqual([row.total for row in batch.rows], ["106.00", "53.00", "106.00"])
+                self.assertEqual([row.label for row in batch.rows], ["重复号码", "无提醒", "重复号码"])
+                self.assertIn(f"价税合计 {expected} 元", batch.review)
+                self.assertTrue(all(Path(row.file).name == row.file == row.result.file for row in batch.rows))
+                destination = self.root / "样例发票汇总.xlsx"
+                desktop_data.save_batch(batch, destination)
+                with zipfile.ZipFile(destination) as workbook:
+                    self.assertIsNone(workbook.testzip())
+                    sheets = ET.fromstring(workbook.read("xl/workbook.xml")).findall(".//s:sheet", ns)
+                    self.assertEqual([sheet.get("name") for sheet in sheets], ["发票", "明细"])
+                    strings = [item.text for item in ET.fromstring(workbook.read("xl/sharedStrings.xml")).findall("s:si/s:t", ns)]
+                    rows = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml")).findall(".//s:row", ns)
+                values = [[strings[int(cell.findtext("s:v", namespaces=ns))] if cell.get("t") == "s"
+                           else cell.findtext("s:v", namespaces=ns) for cell in row] for row in rows]
+                header = values[0]
+                self.assertEqual([r[header.index("发票号码")] for r in values[1:4]], [row.number for row in batch.rows])
+                self.assertEqual([r[header.index("文件")] for r in values[1:4]], [row.file for row in batch.rows])
+                self.assertIn(float(expected), [float(row[header.index("价税合计")]) for row in values[4:]
+                                              if row[header.index("价税合计")]])
+                with self.assertRaises(OutputPathError):
+                    desktop_data.save_batch(batch, batch.sources[0])
+
     def test_bundled_sample_opens_without_selecting_user_files(self):
         demo = desktop_data.sample_preview()
         self.assertIsNone(demo.source)
@@ -182,3 +213,29 @@ class WindowTest(unittest.TestCase):
                 strings = workbook.read("xl/sharedStrings.xml").decode("utf-8")
                 self.assertIn("普通.ofd", strings)
                 self.assertNotIn("带字段.ofd", strings)
+
+            # The demo starts clean even after a real scan with options and a filter.
+            window.buyer.set("原核对条件")
+            window.exclude_duplicates.set(True)
+            window.try_invoice_sample.invoke()
+            wait(window)
+            self.assertEqual(len(window.batch_table.get_children()), 3)
+            self.assertEqual(window.buyer.get(), "")
+            self.assertFalse(window.exclude_duplicates.get())
+            self.assertIn("导出全部", window.status.get())
+            destination = files / "试用导出.xlsx"
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(destination)) as save:
+                window.export_all.invoke()
+            wait(window)
+            self.assertEqual(save.call_args.kwargs["initialfile"], "样例发票汇总")
+            self.assertTrue(destination.is_file())
+            window.duplicate_toggle.invoke()
+            self.assertIsNone(window.batch)
+            window.check_batch.invoke()
+            wait(window)
+            self.assertIn("价税合计 159.00 元", window.batch.review)
+            window.open_path(archive)
+            self.assertIsNone(window.batch)
+            self.assertEqual(window.buyer.get(), "原核对条件")
+            self.assertTrue(window.exclude_duplicates.get())
+            self.assertEqual(window.source, archive)

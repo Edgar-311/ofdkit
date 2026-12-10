@@ -22,6 +22,7 @@ from .desktop_data import (
     save_batch,
     save_text,
     scan_batch,
+    scan_invoice_sample,
     select_batch_rows,
 )
 from .errors import OFDError
@@ -76,6 +77,8 @@ class _Window:
         self.batch: Batch | None = None
         self.source: Path | None = None
         self.source_is_folder = False
+        # Keep real-file checks separate from the repeatable practice exercise.
+        self._options_before_sample: tuple[str, bool] | None = None
         self.sort_column: BatchColumn | None = None
         self.sort_reverse = False
         self.filtered_rows: list[BatchRow] = []
@@ -178,6 +181,7 @@ class _Window:
         self.tabs.add(tab, text="批量复核")
         selectors = ttk.Frame(tab)
         selectors.pack(fill="x", pady=(0, 5))
+        self.try_invoice_sample = self._button(selectors, "试用发票样例", self._choose_invoice_sample)
         self.select_folder = self._button(selectors, "选择文件夹…", lambda: self._choose_source(is_folder=True))
         self.select_zip = self._button(selectors, "选择 ZIP…", lambda: self._choose_source(is_folder=False))
         self.batch_source = tk.StringVar(value="尚未选择文件夹或 ZIP")
@@ -511,7 +515,26 @@ class _Window:
         if name:
             self._set_batch_source(Path(name))
 
+    def _choose_invoice_sample(self) -> None:
+        if self.busy:
+            return
+        if self._options_before_sample is None:
+            self._options_before_sample = self.buyer.get(), self.exclude_duplicates.get()
+        self.source = None
+        self.source_is_folder = False
+        self.buyer.set("")
+        self.exclude_duplicates.set(False)
+        self._reset_filters()
+        self.batch_source.set("内置练习：3 份虚构文件，含 1 份一致副本")
+        self._start_scan()
+
     def _set_batch_source(self, name: Path) -> None:
+        if self._options_before_sample is not None:
+            buyer, exclude = self._options_before_sample
+            self._options_before_sample = None
+            self.buyer.set(buyer)
+            self.exclude_duplicates.set(exclude)
+            self._reset_filters()
         self.source = name
         self.source_is_folder = name.is_dir()
         self.batch_source.set(str(name))
@@ -525,18 +548,24 @@ class _Window:
 
     def _start_scan(self) -> None:
         source = self.source
-        if self.busy or source is None:
+        if self.busy or (source is None and self._options_before_sample is None):
             return
         recursive = self.source_is_folder and self.recursive.get()
         buyer = self.buyer.get().strip()
         exclude_duplicates = self.exclude_duplicates.get()
         self._clear_batch()
-        self._start("正在检查文件…", lambda: scan_batch(source, recursive, buyer, exclude_duplicates), self._batch_ready)
+        if source is None:
+            self._start("正在检查内置练习…", lambda: scan_invoice_sample(buyer, exclude_duplicates), self._batch_ready)
+        else:
+            self._start("正在检查文件…", lambda: scan_batch(source, recursive, buyer, exclude_duplicates), self._batch_ready)
 
     def _batch_ready(self, batch: Batch) -> None:
         self.batch = batch
         self._apply_filter()
-        self.status.set(f"检查完成，共 {len(batch.rows)} 条记录。可筛选、查看合计或导出。")
+        if self._options_before_sample is not None:
+            self.status.set(f"样例检查完成，共 {len(batch.rows)} 条记录。点击“导出全部…”即可保存样例 Excel。")
+        else:
+            self.status.set(f"检查完成，共 {len(batch.rows)} 条记录。可筛选、查看合计或导出。")
 
     def _reset_filters(self) -> None:
         self.filter_status.set(FILTER_CHOICES[0])
@@ -630,9 +659,12 @@ class _Window:
         if rows == ():
             self.status.set("当前没有可以导出的记录。")
             return
+        filename = "筛选结果" if filtered else "发票汇总"
+        if self._options_before_sample is not None:
+            filename = "样例" + filename
         name = filedialog.asksaveasfilename(
             parent=self.root, title="导出筛选结果" if filtered else "导出全部记录", defaultextension=".xlsx",
-            initialfile="筛选结果" if filtered else "发票汇总", filetypes=[("Excel 工作簿", "*.xlsx"), ("CSV 文件", "*.csv")],
+            initialfile=filename, filetypes=[("Excel 工作簿", "*.xlsx"), ("CSV 文件", "*.csv")],
         )
         if name:
             self._start("正在导出…", lambda: save_batch(batch, Path(name), rows), self._saved)
@@ -688,8 +720,10 @@ class _Window:
             (self.export_pages_entry, reader), (self.jump_entry, reader), (self.jump_button, reader),
             (self.search_entry, reader), (self.search_button, reader), (self.clear_search, reader and bool(self.hits)),
             (self.case_toggle, reader),
-            (self.select_folder, active), (self.select_zip, active), (self.recursion_toggle, active and self.source_is_folder),
-            (self.duplicate_toggle, active), (self.buyer_entry, active), (self.check_batch, active and self.source is not None),
+            (self.try_invoice_sample, active), (self.select_folder, active), (self.select_zip, active),
+            (self.recursion_toggle, active and self.source_is_folder),
+            (self.duplicate_toggle, active), (self.buyer_entry, active),
+            (self.check_batch, active and (self.source is not None or self._options_before_sample is not None)),
             (self.export_all, batch), (self.export_filtered, batch and bool(self.filtered_rows)), (self.show_summary, batch),
             (self.filter_combo, batch), (self.filter_entry, batch), (self.clear_filters, batch),
             (self.previous_batch, batch and self.batch_page > 0),
