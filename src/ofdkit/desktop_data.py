@@ -132,6 +132,11 @@ class Batch:
     exclude_duplicates: bool
     review: str
     rows: tuple[BatchRow, ...]
+    read_failures: int
+
+    @property
+    def count_text(self) -> str:
+        return f"整批 {len(self.rows)} 条，读取失败 {self.read_failures} 条"
 
 
 def _batch_row(result: InvoiceFile, directory: Path) -> BatchRow:
@@ -180,8 +185,8 @@ def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bo
             result.invoice = replace(result.invoice, warnings=[*result.invoice.warnings, *extra])
     directory = source if source.is_dir() else source.parent
     rows = tuple(_batch_row(result, directory) for result in results)
-    review = summary_text(summary(results, exclude_duplicates=exclude_duplicates))
-    return Batch(files, results, exclude_duplicates, review, rows)
+    totals = summary(results, exclude_duplicates=exclude_duplicates)
+    return Batch(files, results, exclude_duplicates, summary_text(totals), rows, totals["errors"])
 
 
 def scan_invoice_sample(buyer: str, exclude_duplicates: bool) -> Batch:

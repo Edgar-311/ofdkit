@@ -214,6 +214,7 @@ class _Window:
         self.filter_status = tk.StringVar(value=FILTER_CHOICES[0])
         self.filter_combo = ttk.Combobox(filters, textvariable=self.filter_status, values=FILTER_CHOICES, state="readonly", width=12)
         self.filter_combo.pack(side="left", padx=(0, 9))
+        self.only_read_failures = self._button(filters, "只看读取失败", self._show_read_failures)
         ttk.Label(filters, text="筛选关键词").pack(side="left", padx=(0, 5))
         self.filter_query = tk.StringVar()
         self.filter_entry = ttk.Entry(filters, textvariable=self.filter_query)
@@ -535,6 +536,8 @@ class _Window:
             self.buyer.set(buyer)
             self.exclude_duplicates.set(exclude)
             self._reset_filters()
+        elif name != self.source and self.filter_status.get() == "读取失败":
+            self._reset_filters()
         self.source = name
         self.source_is_folder = name.is_dir()
         self.batch_source.set(str(name))
@@ -542,6 +545,8 @@ class _Window:
         self.status.set("可以检查文件，或先选择核对选项。")
 
     def _clear_batch(self, *_: str) -> None:
+        if self.batch is not None:
+            self.status.set("核对条件已变更，请重新检查。")
         self.batch = None
         self._apply_filter()
         self._sync_controls()
@@ -563,9 +568,16 @@ class _Window:
         self.batch = batch
         self._apply_filter()
         if self._options_before_sample is not None:
-            self.status.set(f"样例检查完成，共 {len(batch.rows)} 条记录。点击“导出全部…”即可保存样例 Excel。")
+            self.status.set(f"样例检查完成。{batch.count_text}。点击“导出全部…”即可保存样例 Excel。")
         else:
-            self.status.set(f"检查完成，共 {len(batch.rows)} 条记录。可筛选、查看合计或导出。")
+            self.status.set(f"检查完成。{batch.count_text}。可筛选、查看合计或导出。")
+
+    def _show_read_failures(self) -> None:
+        if self.busy or self.batch is None or not self.batch.read_failures:
+            return
+        self.filter_query.set("")
+        self.filter_status.set("读取失败")
+        self._apply_filter()
 
     def _reset_filters(self) -> None:
         self.filter_status.set(FILTER_CHOICES[0])
@@ -617,9 +629,9 @@ class _Window:
         if self.batch is None:
             self.batch_count.set("检查后可查看记录")
         elif not visible:
-            self.batch_count.set(f"共 {len(self.batch.rows)} 条，未找到符合筛选条件的记录。")
+            self.batch_count.set(f"{self.batch.count_text}。未找到符合筛选条件的记录。")
         else:
-            self.batch_count.set(f"共 {len(self.batch.rows)} 条，匹配 {len(self.filtered_rows)} 条，显示第 {start + 1}–{start + len(visible)} 条。")
+            self.batch_count.set(f"{self.batch.count_text}。匹配 {len(self.filtered_rows)} 条，显示第 {start + 1}–{start + len(visible)} 条。")
         self._display(self.row_detail, "选中一行可查看来源、金额和提醒。")
         self._sync_controls()
 
@@ -726,6 +738,7 @@ class _Window:
             (self.check_batch, active and (self.source is not None or self._options_before_sample is not None)),
             (self.export_all, batch), (self.export_filtered, batch and bool(self.filtered_rows)), (self.show_summary, batch),
             (self.filter_combo, batch), (self.filter_entry, batch), (self.clear_filters, batch),
+            (self.only_read_failures, active and self.batch is not None and self.batch.read_failures > 0),
             (self.previous_batch, batch and self.batch_page > 0),
             (self.next_batch, batch and (self.batch_page + 1) * _BATCH_PAGE_SIZE < len(self.filtered_rows)),
         )

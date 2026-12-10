@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-10
+
+### Fixed
+
+- Desktop batch review now shows read failures for the whole scan, even when a
+  failed record is outside the visible page or filter. **只看读取失败** clears the
+  keyword and selects the existing failure filter. Readable ordinary documents,
+  missing fields and duplicate numbers are not counted as read failures.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added
@@ -196,7 +205,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/Edgar-311/ofdkit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/Edgar-311/ofdkit/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/Edgar-311/ofdkit/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Edgar-311/ofdkit/compare/v0.4.0...v0.5.0
