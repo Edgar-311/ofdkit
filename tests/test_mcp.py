@@ -114,7 +114,7 @@ class InProcessTest(_Files):
         self.assertEqual(report["matches"], [])
         self.assertEqual(report["limits_reached"], [])
         self.assertEqual(report["errors"], [
-            {"file": str(empty), "page": None, "error": "no .ofd files in this ZIP archive"},
+            {"file": str(empty.resolve()), "page": None, "error": "no .ofd files in this ZIP archive"},
         ])
 
     def test_structured_pages_limit_and_transparent_text_truncation(self):
