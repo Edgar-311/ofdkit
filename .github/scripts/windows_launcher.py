@@ -6,9 +6,12 @@ import sys
 def main() -> int:
     if sys.argv[1:] == ["--self-test"]:
         import tkinter
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from zipfile import ZipFile
 
         from ofdkit.desktop import _Window
-        from ofdkit.desktop_data import sample_preview
+        from ofdkit.desktop_data import sample_preview, save_batch, scan_invoice_sample
 
         root = tkinter.Tk()
         try:
@@ -17,7 +20,15 @@ def main() -> int:
             sample = sample_preview()
             window._preview_ready(sample)
             root.update_idletasks()
-            return 0 if len(sample.pages) == 3 and all(sample.pages) else 2
+            if len(sample.pages) != 3 or not all(sample.pages):
+                return 2
+            batch = scan_invoice_sample("", True)
+            if len(batch.rows) != 3 or sum(row.result.duplicate for row in batch.rows) != 2:
+                return 2
+            with TemporaryDirectory() as directory:
+                report = save_batch(batch, Path(directory) / "样例.xlsx")
+                with ZipFile(report) as workbook:
+                    return 0 if workbook.testzip() is None and "xl/workbook.xml" in workbook.namelist() else 2
         finally:
             root.destroy()
 

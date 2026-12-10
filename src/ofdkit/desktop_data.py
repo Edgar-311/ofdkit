@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from importlib import resources
 from pathlib import Path
 from typing import Literal
 
@@ -181,6 +182,17 @@ def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bo
     rows = tuple(_batch_row(result, directory) for result in results)
     review = summary_text(summary(results, exclude_duplicates=exclude_duplicates))
     return Batch(files, results, exclude_duplicates, review, rows)
+
+
+def scan_invoice_sample(buyer: str, exclude_duplicates: bool) -> Batch:
+    """Run the ordinary batch workflow on bundled synthetic documents, offline."""
+    resource = resources.files("ofdkit").joinpath("samples").joinpath("invoice-practice.zip")
+    with resources.as_file(resource) as source:
+        batch = scan_batch(source, False, buyer, exclude_duplicates)
+        # Demo workbooks are shareable: include the member name, not the local install path.
+        for result in batch.results:
+            result.file = Path(result.file).relative_to(source).as_posix()
+    return replace(batch, rows=tuple(_batch_row(result, Path(".")) for result in batch.results))
 
 
 def select_batch_rows(
