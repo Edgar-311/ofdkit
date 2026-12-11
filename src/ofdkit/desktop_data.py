@@ -6,7 +6,7 @@ import csv
 import io
 import os
 import stat
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -223,7 +223,8 @@ def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | 
     return BatchRow(result, label, issue_date, number, seller, buyer, total, parse_amount(total), messages, tuple(statuses), key, local_source, local_unavailable, archive_ordinal)
 
 
-def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bool) -> Batch:
+def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bool, *,
+               progress: Callable[[int, bool], None] | None = None) -> Batch:
     folder = source.is_dir()
     guard = PathGuard(source) if folder else None
     files, missing = find_ofd_files([source], recursive)
@@ -235,7 +236,7 @@ def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bo
 
     explicit_zip = not folder and source.suffix.lower() == ".zip"
     return _review_files(files, source if folder else source.parent, buyer, exclude_duplicates,
-                         preview_guard=guard, explicit_zip=source if explicit_zip else None)
+                         preview_guard=guard, explicit_zip=source if explicit_zip else None, progress=progress)
 
 
 def review_one_file(source: Path) -> Batch:
@@ -246,13 +247,25 @@ def review_one_file(source: Path) -> Batch:
 
 
 def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplicates: bool, *,
-                  preview_guard: PathGuard | None = None, explicit_zip: Path | None = None) -> Batch:
+                  preview_guard: PathGuard | None = None, explicit_zip: Path | None = None,
+                  progress: Callable[[int, bool], None] | None = None) -> Batch:
     direct = {p: ScannedOFD.capture(p, preview_guard) for p in files
               if preview_guard is not None and p.suffix.lower() == ".ofd"}
     origins: list[Path] = []
     archive = ScannedOFD.capture(explicit_zip, PathGuard(directory)) if explicit_zip is not None else None
     members: list[ArchiveMember | None] | None = [] if archive is not None else None
-    results = read_invoice_files(files, origins=origins, archive_members=members)
+    count = 0
+
+    def recorded() -> None:
+        nonlocal count
+        count += 1
+        if progress is not None:
+            progress(count, False)
+
+    results = read_invoice_files(files, origins=origins, archive_members=members,
+                                 on_record=recorded if progress is not None else None)
+    if progress is not None:
+        progress(len(results), True)  # Only now have all files and archive members been read.
     if buyer:
         check_buyer(results, [buyer])
     # Add checks that the original batch report does not perform. The desktop

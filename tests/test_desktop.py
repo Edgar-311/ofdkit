@@ -51,6 +51,15 @@ def make_review_zip(path):
         archive.writestr("坏.ofd", b"synthetic unreadable")
 
 
+def progress_zip(path):
+    ordinary = OFDBuilder().build([[Text("合成普通文档", 10, 20)]])
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("0000.ofd", practice_document("0001"))
+        for index in range(1, 999):
+            archive.writestr(f"{index:04}.ofd", ordinary)
+        archive.writestr("0999.ofd", b"synthetic unreadable")
+
+
 class DesktopTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -93,6 +102,23 @@ class DesktopTest(unittest.TestCase):
         with self.assertRaises(OutputPathError):
             desktop_data.save_batch(batch, source)
         self.assertEqual(source.read_bytes(), original)
+
+    def test_scan_progress_counts_completed_rows_across_paths_and_zip_members(self):
+        archive = self.root / "批量.zip"
+        progress_zip(archive)
+        (self.root / "另一个.ofd").write_bytes(b"synthetic unreadable")
+        for source, expected, failures in ((archive, 1000, 1), (self.root, 1001, 2)):
+            notices = []
+            def record(count, summarizing):
+                notices.append((count, summarizing))
+            batch = desktop_data.scan_batch(source, False, "", False, progress=record)
+            self.assertEqual(notices, [(n, False) for n in range(1, expected + 1)] + [(expected, True)])
+            self.assertEqual((len(batch.rows), batch.read_failures), (expected, failures))
+            self.assertEqual(len(desktop_data.select_batch_rows(batch.rows, status="普通文档")), 998)
+        empty = self.root / "空目录"
+        empty.mkdir()
+        with self.assertRaises(ValueError):
+            desktop_data.scan_batch(empty, False, "", False, progress=lambda *_: self.fail("no records"))
 
     def test_folder_scan_explains_how_to_include_subfolders(self):
         child = self.root / "子目录"
@@ -410,6 +436,102 @@ class WindowTest(unittest.TestCase):
             error_shown.assert_not_called()
 
         return root, desktop._Window(root), wait
+
+    @isolated_on_macos
+    def test_long_scan_displays_throttled_real_counts_without_stale_or_short_scan_updates(self):
+        import threading
+
+        root, window, wait = self._open_window()
+        statuses = []
+        window.status.trace_add("write", lambda *_: statuses.append(window.status.get()))
+        original = desktop.scan_batch
+        # Deterministic clock and gates; the worker still reads the complete mixed synthetic ZIP.
+        now = [100.0]
+        marks = {(250, False): 100.8, (500, False): 101.1, (750, False): 101.4, (1000, True): 101.5}
+        reached = {k: threading.Event() for k in marks}
+        resume = {k: threading.Event() for k in marks}
+        queued = []
+
+        def scan(*args, progress, **kwargs):
+            def observe(count, summarizing):
+                key = count, summarizing
+                if key in marks:
+                    now[0] = marks[key]
+                progress(count, summarizing)
+                if key in marks:
+                    reached[key].set()
+                    if not resume[key].wait(8):
+                        raise AssertionError("test did not resume the scan")
+            return original(*args, progress=observe, **kwargs)
+
+        def until(condition):
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline and not condition():
+                root.update()
+                time.sleep(0.005)
+            self.assertTrue(condition())
+
+        real_put = window.result_queue.put
+        def capture(message):
+            if isinstance(message, desktop._ScanNotice):
+                queued.append(message)
+            real_put(message)
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            archive = folder / "长批.zip"
+            progress_zip(archive)
+            window.open_path(archive)
+            with (patch.object(desktop, "monotonic", side_effect=lambda: now[0]),
+                  patch.object(desktop, "scan_batch", side_effect=scan),
+                  patch.object(window.result_queue, "put", side_effect=capture)):
+                try:
+                    window.check_batch.invoke()
+                    for key, label in (((250, False), None), ((500, False), "已检查 500 条…"),
+                                       ((750, False), "已检查 750 条…"), ((1000, True), "已检查 1000 条，正在汇总…")):
+                        until(reached[key].is_set)
+                        if label:
+                            until(lambda: window.status.get() == label)
+                        else:
+                            # Allow an actual Tk polling cycle before the one-second threshold.
+                            tick = threading.Event()
+                            root.after(110, tick.set)
+                            until(tick.is_set)
+                            self.assertEqual(window.status.get(), "正在检查文件…")
+                        resume[key].set()
+                    wait(window)
+                finally:
+                    for event in resume.values():
+                        event.set()
+            self.assertEqual([n.count for n in queued], [1, 250, 500, 750, 1000])
+            expected = ["已检查 500 条…", "已检查 750 条…", "已检查 1000 条，正在汇总…"]
+            self.assertEqual([s for s in statuses if s.startswith("已检查")], expected)
+            self.assertIn("整批 1000 条，读取失败 1 条", window.status.get())
+
+            short = folder / "短批.zip"
+            short.write_bytes(zip_parts({"单条.ofd": practice_document("0002")}))
+            empty = folder / "空目录"
+            empty.mkdir()
+            for source in (short, None, empty):
+                statuses.clear()
+                window.result_queue.put(queued[-1])  # A delayed notice from the earlier job.
+                with patch.object(desktop.messagebox, "showerror") as error:
+                    if source is None:
+                        window.try_invoice_sample.invoke()
+                    else:
+                        window.open_path(source)
+                        window.check_batch.invoke()
+                    wait(window)
+                    self.assertEqual(error.called, source == empty)
+                self.assertFalse(any(s.startswith("已检查") for s in statuses))
+                self.assertIsNone(window._scan_notice)
+                if source is None:
+                    self.assertIn("样例检查完成", window.status.get())
+                elif source == empty:
+                    self.assertEqual(window.status.get(), "操作未完成。")
+                    self.assertIsNone(window.batch)
+                else:
+                    self.assertIn("整批 1 条，读取失败 0 条", window.status.get())
 
     @isolated_on_macos
     def test_reusable_window_search_then_filter_and_export(self):
