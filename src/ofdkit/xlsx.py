@@ -141,7 +141,9 @@ def _invoice_sheet(results: Sequence[InvoiceFile], exclude_duplicates: bool = Fa
         elif not exclude_duplicates and totals["duplicates"]:
             cells = [_Cell(None) for _ in header]
             if totals["duplicate_review_groups"]:
-                cells[0] = _Cell(duplicate_review_notice(totals["duplicate_review_groups"]), bold=True)
+                # Keep the warning legible within column A even without text overflow.
+                cells[0] = _Cell("需核对", bold=True)
+                cells[1] = _Cell(duplicate_review_notice(totals["duplicate_review_groups"]), bold=True)
             else:
                 cells[0] = _Cell("全表参考合计（仅排除一致副本）", bold=True)
                 cells[money["价税合计"]] = _Cell(totals["total_amount_sum_without_duplicates"], MONEY, bold=True)
