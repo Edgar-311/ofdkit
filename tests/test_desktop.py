@@ -30,6 +30,10 @@ def mixed_archive():
     return zip_parts(docs)
 
 
+def practice_document(number):
+    return OFDBuilder(custom_data={"发票号码": number, "价税合计": "3.00"}).build([[Text("测试文档", 10, 20)]])
+
+
 class DesktopTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -165,6 +169,32 @@ class DesktopTest(unittest.TestCase):
         sample = desktop_data.scan_invoice_sample("", False)
         self.assertEqual(sample.read_failures, 0)
         self.assertEqual(desktop_data.select_batch_rows(sample.rows, status="读取失败"), [])
+
+    def test_one_file_review_never_discovers_neighbors_or_overwrites_source(self):
+        source = self.root / "本次.ofd"
+        original = practice_document("00000001")
+        source.write_bytes(original)
+        (self.root / "旁边.ofd").write_bytes(practice_document("00000002"))
+        with patch.object(desktop_data, "find_ofd_files", side_effect=AssertionError("no discovery")):
+            result = desktop_data.review_one_file(source)
+            self.assertEqual(result.sources, [source])
+            self.assertEqual([row.number for row in result.rows], ["00000001"])
+            target = desktop_data.save_batch(result, self.root / "本次.xlsx")
+            with zipfile.ZipFile(target) as workbook:
+                text = workbook.read("xl/sharedStrings.xml").decode()
+                self.assertIn("00000001", text)
+                self.assertNotIn("00000002", text)
+                self.assertNotIn("旁边.ofd", text)
+            with self.assertRaises(OutputPathError):
+                desktop_data.save_batch(result, source)
+            self.assertEqual(source.read_bytes(), original)
+            # Even if a once-opened file becomes a directory, don't inspect children.
+            folder = self.root / "目录.ofd"
+            folder.mkdir()
+            (folder / "不得读取.ofd").write_bytes(original)
+            failed = desktop_data.review_one_file(folder)
+            self.assertEqual(failed.read_failures, 1)
+            self.assertEqual([r.file for r in failed.rows], ["目录.ofd"])
 
     def test_bundled_sample_opens_without_selecting_user_files(self):
         demo = desktop_data.sample_preview()
@@ -337,3 +367,68 @@ class WindowTest(unittest.TestCase):
             check(mixed)
             self.assertEqual(len(window.filtered_rows), 251)
             self.assertIn(original, window.batch_count.get())
+
+    @isolated_on_macos
+    def test_reader_exports_current_file_only_and_rejects_noninvoices_and_failures(self):
+        _, window, wait = self._open_window()
+        self.assertIn("disabled", window.export_current.state())
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            files = [directory / "甲.ofd", directory / "乙.ofd"]
+            numbers = ["00000001", "00000002"]
+            originals = [practice_document(number) for number in numbers]
+            for path, content in zip(files, originals):
+                path.write_bytes(content)
+            window.try_invoice_sample.invoke()
+            wait(window)
+            prior = window.batch
+            window.filter_status.set("读取失败")
+            window.filter_query.set("旧筛选")
+            window._apply_filter()
+            self.assertEqual(window.filtered_rows, [])
+
+            for index, path in enumerate(files):
+                window.open_path(path)
+                wait(window)
+                target = directory / (path.stem + ".xlsx")
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(target)) as save:
+                    window.export_current.invoke()
+                    wait(window)
+                self.assertEqual(save.call_args.kwargs["defaultextension"], ".xlsx")
+                self.assertEqual(save.call_args.kwargs["initialfile"], path.stem + "-发票数据")
+                with zipfile.ZipFile(target) as book:
+                    strings = book.read("xl/sharedStrings.xml").decode()
+                    self.assertIn(numbers[index], strings)
+                    self.assertNotIn(numbers[1 - index], strings)
+                    self.assertIn(path.name, strings)
+                    self.assertNotIn(files[1 - index].name, strings)
+                    self.assertNotIn("练习甲副本", strings)
+                self.assertEqual(path.read_bytes(), originals[index])
+                self.assertIs(window.batch, prior)
+                self.assertEqual((window.filter_status.get(), window.filter_query.get()), ("读取失败", "旧筛选"))
+
+            ordinary = directory / "说明.ofd"
+            ordinary.write_bytes(OFDBuilder().build([[Text("普通文件", 10, 20)]]))
+            window.open_path(ordinary)
+            wait(window)
+            with patch.object(desktop.filedialog, "asksaveasfilename") as save:
+                with patch.object(desktop.messagebox, "showinfo") as info:
+                    window.export_current.invoke()
+                    wait(window)
+                    info.assert_called_once()
+                    self.assertIn("未提取到发票数据", window.status.get())
+                # A file that changed after a successful preview cannot export stale data.
+                ordinary.write_bytes(b"")
+                with patch.object(desktop.messagebox, "showerror") as error:
+                    window.export_current.invoke()
+                    wait(window)
+                    self.assertIn("读取失败", window.status.get())
+                    window.open_path(ordinary)
+                    wait(window)
+                    self.assertEqual(error.call_count, 2)
+                    self.assertIn("disabled", window.export_current.state())
+                window.open_sample.invoke()
+                wait(window)
+                self.assertIn("disabled", window.export_current.state())
+                self.assertEqual(len(window.preview.pages), 3)
+                save.assert_not_called()

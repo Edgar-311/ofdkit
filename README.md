@@ -10,8 +10,8 @@ ofdkit 也可用作 Python 工具，读取 OFD 文字、提取发票字段或接
 
 A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese fixed-layout format used for e-invoices and official documents): extract text and invoice fields, and use them from AI tools.
 
-> 状态：0.6 版，更新记录见 [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md)。
-> Status: 0.6. See the [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md).
+> 状态：0.7 版，更新记录见 [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md)。
+> Status: 0.7. See the [CHANGELOG](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md).
 
 ## 能做什么 / What it does
 
@@ -19,8 +19,8 @@ A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese 
   Windows x64 users can extract and launch the portable app. Search text, jump to pages, save selected pages, and filter batch results.
 - 桌面的跨文件搜索可以查一个 OFD 文件、文件夹或 ZIP。结果显示原页码、行号和原文片段。
   Desktop search finds text across an OFD file, folder or ZIP and shows page and line references.
-- 用桌面窗口选 OFD 文件、逐页读文字，或把发票文件夹和 ZIP 导出到 Excel。文件在本机处理。
-  Open OFD text page by page or export invoices from a folder or ZIP in a local desktop window.
+- 用桌面窗口逐页读 OFD 文字，导出当前一份发票的数据（v0.7.0 起），或把整个发票文件夹、ZIP 汇总到 Excel。文件在本机处理。
+  Read OFD text page by page; export the current invoice, a folder, or a ZIP from the local desktop window.
 - 看发票：一条命令显示发票号码、日期、购买方、销售方、金额和明细。
   Show an invoice: number, date, buyer, seller, amounts and line items, with one command.
 - 把一个文件夹里的发票汇总到 Excel，也能直接读税务平台批量下载的 .zip 压缩包。发票号码保持原样（不会变成 2.4E+19），金额可以直接求和，重复的发票会标出来。
