@@ -732,10 +732,14 @@ class _Window:
                           f"购买方  {row.buyer or '缺少'}    销售方  {row.seller or '缺少'}",
                           f"金额  {invoice.amount_without_tax or '缺少'}    税额  {invoice.tax_amount or '缺少'}    价税合计  {row.total or '缺少'}"))
         lines.extend("• " + message for message in (row.messages or ("无提醒",)))
-        if row.local_unavailable:
-            lines.append("本机文件已变化、无法访问或不在原文件夹内；仅显示位置，请重新检查。")
+        if row.archive_ordinal is not None:
+            lines.append(f"扫描时位置：包内第 {row.archive_ordinal} 项（含目录和非 OFD 条目）。")
+        if row.archive_ordinal is not None and row.local_unavailable:
+            lines.append("此 ZIP 条目未能读取或来源已变化；仅显示位置，请重新检查。")
+        elif row.local_unavailable:
+            lines.append("未能确认本机来源或文件已变化；仅显示位置，请重新检查。")
         elif row.local_source is None:
-            lines.append("ZIP 成员和内置练习仅显示位置，不可直接打开。")
+            lines.append("此来源仅显示位置，不可直接打开。")
         self._display(self.row_detail, "\n".join(lines))
 
     def _show_batch_summary(self) -> None:

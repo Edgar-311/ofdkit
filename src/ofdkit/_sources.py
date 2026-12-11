@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import zipfile
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import BinaryIO
 
@@ -19,12 +20,45 @@ EMPTY_ARCHIVE = "no .ofd files in this ZIP archive"
 MAX_ARCHIVE_MEMBER_SIZE = 128 * 1024 * 1024
 
 
+def _member_key(info: zipfile.ZipInfo) -> tuple[str, int, int, int, int, int, int]:
+    return (info.orig_filename, info.header_offset, info.CRC, info.file_size,
+            info.compress_size, info.compress_type, info.flag_bits)
+
+
+@dataclass(frozen=True)
+class ArchiveMember:
+    """A receipt from reading a real entry, not a lookup by its display name."""
+    ordinal: int  # One-based index in the entire central directory, before filtering or sorting.
+    key: tuple[str, int, int, int, int, int, int]
+    archive_stat: os.stat_result
+    digest: bytes | None
+
+    def read(self, stream: BinaryIO) -> bytes:
+        try:
+            with zipfile.ZipFile(stream) as archive:
+                infos = archive.infolist()
+                members = _members(archive)
+                if members is not None and 1 <= self.ordinal <= len(infos):
+                    info = infos[self.ordinal - 1]
+                    if self.digest is not None and _member_key(info) == self.key:
+                        for name, candidate in members:
+                            if candidate is info:
+                                item = _read_member(archive, info, name, name, MAX_ARCHIVE_MEMBER_SIZE)
+                                if isinstance(item.source, bytes) and hashlib.sha256(item.source).digest() == self.digest:
+                                    return item.source
+                                break
+        except (zipfile.BadZipFile, EOFError) as exc:
+            raise ValueError("无法读取所选 ZIP，请重新检查。") from exc
+        raise ValueError("ZIP 或所选条目已更改或无法读取，请重新检查。")
+
+
 @dataclass(frozen=True)
 class DocumentInput:
     file: str
     source: Path | bytes | None = None
     error: str | None = None
     member: str | None = None
+    receipt: ArchiveMember | None = None
 
 
 def _open_path(path: Path, guard: PathGuard | None) -> BinaryIO:
@@ -62,7 +96,7 @@ def has_ofd_members(path: Path, guard: PathGuard | None = None) -> bool:
 
 def iter_document_inputs(
     path: Path, limit: int | None = None, guard: PathGuard | None = None,
-    *, member_size_limit: int = MAX_ARCHIVE_MEMBER_SIZE,
+    *, member_size_limit: int = MAX_ARCHIVE_MEMBER_SIZE, capture_members: bool = False,
 ) -> Iterator[DocumentInput]:
     """Yield a path or bounded ZIP member bytes, with an item for each read error.
 
@@ -80,10 +114,23 @@ def iter_document_inputs(
                     is_archive = True
                     if not members:
                         yield DocumentInput(str(path), error=EMPTY_ARCHIVE)
+                    # Optional desktop evidence; other consumers do not hash members or build this index.
+                    identity = None
+                    if capture_members:
+                        try:
+                            identity = os.fstat(stream.fileno())
+                        except OSError:
+                            pass  # Missing preview evidence must not discard ordinary scan results.
+                    ordinals = {v: i for i, v in enumerate(archive.infolist(), 1)} if identity is not None else {}
                     for name, info in members[:limit]:
                         # The normalized member name is a label only, never a local path.
                         label = f"{path}{os.sep}{name.replace('/', os.sep)}"
-                        yield _read_member(archive, info, name, label, member_size_limit)
+                        item = _read_member(archive, info, name, label, member_size_limit)
+                        if identity is not None:
+                            digest = hashlib.sha256(item.source).digest() if isinstance(item.source, bytes) else None
+                            item = replace(item, receipt=ArchiveMember(ordinals[info], _member_key(info), identity, digest))
+                        yield item
+                        del item  # Release the member bytes before opening the next entry.
         except (zipfile.BadZipFile, OSError, ValueError, EOFError) as exc:
             if is_archive:
                 yield DocumentInput(str(path), error=f"cannot read the archive: {exc}")
