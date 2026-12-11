@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Literal
 
 from ._guard import PathGuard
+from ._sources import ArchiveMember
 from .batch import (
     COLUMNS, NO_INVOICE, InvoiceFile, check_buyer, find_ofd_files, invoice_row, problems, read_invoice_files, report_totals,
 )
@@ -117,6 +118,7 @@ class ScannedOFD:
     path: Path
     guard: PathGuard
     identity: os.stat_result
+    member: ArchiveMember | None = None
 
     @classmethod
     def capture(cls, path: Path, guard: PathGuard) -> ScannedOFD | None:
@@ -144,8 +146,8 @@ class ScannedOFD:
         with self.guard.open(self.path) as stream:
             if not self.matches(os.fstat(stream.fileno())):
                 raise ValueError("文件已更改，请重新检查。")
-            preview = read_preview(stream)
-            if not self.matches(os.fstat(stream.fileno())):
+            preview = read_preview(self.member.read(stream) if self.member else stream)
+            if not self.matches(os.fstat(stream.fileno())) or not self.still_current():
                 raise ValueError("文件已更改，请重新检查。")
             if len(preview.unreadable_pages) == len(preview.pages):
                 raise OFDError("没有可读取的页面。")
@@ -167,6 +169,7 @@ class BatchRow:
     search_key: str
     local_source: ScannedOFD | None = None
     local_unavailable: bool = False
+    archive_ordinal: int | None = None
 
     @property
     def label(self) -> str:
@@ -175,7 +178,8 @@ class BatchRow:
     def preview(self) -> Preview:
         if self.local_source is None:
             raise ValueError("此来源仅显示位置，不可直接打开。")
-        return replace(self.local_source.read(), batch_label=self.file)
+        label = f"{self.file}（包内第 {self.archive_ordinal} 项）" if self.archive_ordinal is not None else self.file
+        return replace(self.local_source.read(), batch_label=label)
 
 
 @dataclass(frozen=True)
@@ -193,7 +197,7 @@ class Batch:
 
 
 def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | None = None, *,
-               local_unavailable: bool = False) -> BatchRow:
+               local_unavailable: bool = False, archive_ordinal: int | None = None) -> BatchRow:
     invoice = result.invoice
     path = Path(result.file)
     label = str(path.relative_to(directory)) if path.is_relative_to(directory) else str(path)
@@ -216,7 +220,7 @@ def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | 
     buyer = (invoice.buyer.name or "") if invoice else ""
     total = (invoice.total_amount or "") if invoice else ""
     key = "\n".join((label, number, seller, buyer, issue_date, total, *messages, *statuses)).casefold()
-    return BatchRow(result, label, issue_date, number, seller, buyer, total, parse_amount(total), messages, tuple(statuses), key, local_source, local_unavailable)
+    return BatchRow(result, label, issue_date, number, seller, buyer, total, parse_amount(total), messages, tuple(statuses), key, local_source, local_unavailable, archive_ordinal)
 
 
 def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bool) -> Batch:
@@ -229,7 +233,9 @@ def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bo
         hint = "可以勾选“包含子文件夹”后重新检查。" if not recursive else ""
         raise ValueError(f"这个文件夹里没有找到 OFD 文件。{hint}")
 
-    return _review_files(files, source if folder else source.parent, buyer, exclude_duplicates, preview_guard=guard)
+    explicit_zip = not folder and source.suffix.lower() == ".zip"
+    return _review_files(files, source if folder else source.parent, buyer, exclude_duplicates,
+                         preview_guard=guard, explicit_zip=source if explicit_zip else None)
 
 
 def review_one_file(source: Path) -> Batch:
@@ -240,11 +246,13 @@ def review_one_file(source: Path) -> Batch:
 
 
 def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplicates: bool, *,
-                  preview_guard: PathGuard | None = None) -> Batch:
+                  preview_guard: PathGuard | None = None, explicit_zip: Path | None = None) -> Batch:
     direct = {p: ScannedOFD.capture(p, preview_guard) for p in files
               if preview_guard is not None and p.suffix.lower() == ".ofd"}
     origins: list[Path] = []
-    results = read_invoice_files(files, origins=origins)
+    archive = ScannedOFD.capture(explicit_zip, PathGuard(directory)) if explicit_zip is not None else None
+    members: list[ArchiveMember | None] | None = [] if archive is not None else None
+    results = read_invoice_files(files, origins=origins, archive_members=members)
     if buyer:
         check_buyer(results, [buyer])
     # Add checks that the original batch report does not perform. The desktop
@@ -256,17 +264,30 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
             result.invoice = replace(result.invoice, warnings=[*result.invoice.warnings, *extra])
     # Never offer a file that changed between discovery and completion of the batch read.
     stable = {p: ref for p, ref in direct.items() if ref is not None and ref.still_current()}
-    rows = tuple(_batch_row(result, directory, stable.get(origin), local_unavailable=origin in direct and origin not in stable)
-                 for result, origin in zip(results, origins, strict=True))
+    archive_stable = archive is not None and archive.still_current()
+    rows = []
+    for index, (result, origin) in enumerate(zip(results, origins, strict=True)):
+        member = members[index] if members is not None else None
+        source = stable.get(origin)
+        unavailable = (origin in direct and source is None) or (explicit_zip is not None and member is None)
+        if member is not None and archive is not None:
+            if (archive_stable and archive.matches(member.archive_stat) and member.digest is not None
+                    and result.error in (None, NO_INVOICE)):
+                source = replace(archive, member=member)
+            else:
+                unavailable = True
+        rows.append(_batch_row(result, directory, source, local_unavailable=unavailable,
+                               archive_ordinal=member.ordinal if member is not None else None))
     totals = report_totals(results, exclude_duplicates=exclude_duplicates)
-    return Batch(files, results, exclude_duplicates, summary_text(totals), rows, totals["errors"])
+    return Batch(files, results, exclude_duplicates, summary_text(totals), tuple(rows), totals["errors"])
 
 
 def scan_invoice_sample(buyer: str, exclude_duplicates: bool) -> Batch:
     """Run the ordinary batch workflow on bundled synthetic documents, offline."""
     resource = resources.files("ofdkit").joinpath("samples").joinpath("invoice-practice.zip")
     with resources.as_file(resource) as source:
-        batch = scan_batch(source, False, buyer, exclude_duplicates)
+        # A bundled resource is not a user-selected local ZIP and never receives member receipts.
+        batch = _review_files([source], source.parent, buyer, exclude_duplicates)
         # Demo workbooks are shareable: include the member name, not the local install path.
         for result in batch.results:
             result.file = Path(result.file).relative_to(source).as_posix()

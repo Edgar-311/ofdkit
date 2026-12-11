@@ -7,6 +7,7 @@ def main() -> int:
     if sys.argv[1:] == ["--self-test"]:
         import time
         import tkinter
+        import warnings
         from dataclasses import replace
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -33,18 +34,26 @@ def main() -> int:
             with TemporaryDirectory() as directory:
                 folder = Path(directory)
                 (folder / "普通样例.ofd").write_bytes(sample_resource().read_bytes())
-                window.tabs.select(window.batch_tab)
-                window._batch_ready(scan_batch(folder, False, "", False))
-                window.batch_table.selection_set("0")
-                root.update()
-                window.open_selected.invoke()
-                end = time.monotonic() + 5
-                while window.busy and time.monotonic() < end:
+                archive = folder / "手选.zip"
+                with ZipFile(archive, "w") as z, warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    z.writestr("说明.txt", b"synthetic note")
+                    z.writestr("同名.ofd", sample_resource().read_bytes())
+                    z.writestr("同名.ofd", b"not an OFD")  # Name-only lookup would choose this one.
+                for source, expected in ((folder, "普通样例.ofd"), (archive, "包内第 2 项")):
+                    window.tabs.select(window.batch_tab)
+                    window._batch_ready(scan_batch(source, False, "", False))
+                    index = next(i for i, row in enumerate(window.filtered_rows) if row.local_source is not None)
+                    window.batch_table.selection_set(str(index))
                     root.update()
-                    time.sleep(0.01)
-                if (window.tabs.select() != str(window.reader_tab) or not window.preview
-                        or window.preview.batch_label != "普通样例.ofd" or window.preview.pages != sample.pages):
-                    return 2
+                    window.open_selected.invoke()
+                    end = time.monotonic() + 5
+                    while window.busy and time.monotonic() < end:
+                        root.update()
+                        time.sleep(0.01)
+                    if (window.tabs.select() != str(window.reader_tab) or not window.preview
+                            or expected not in (window.preview.batch_label or "") or window.preview.pages != sample.pages):
+                        return 2
                 report = save_batch(batch, folder / "样例.xlsx")
                 with ZipFile(report) as workbook:
                     if workbook.testzip() is not None or "xl/workbook.xml" not in workbook.namelist():

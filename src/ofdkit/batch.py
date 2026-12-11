@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ._guard import PathGuard
-from ._sources import EMPTY_ARCHIVE, MAX_ARCHIVE_MEMBER_SIZE, has_ofd_members, iter_document_inputs, open_document_source
+from ._sources import (
+    EMPTY_ARCHIVE, MAX_ARCHIVE_MEMBER_SIZE, ArchiveMember, has_ofd_members, iter_document_inputs, open_document_source,
+)
 from .errors import OFDError
 from .invoice import AMOUNT_FIELDS, NOT_A_NUMBER, Invoice, parse_amount
 
@@ -114,7 +116,8 @@ def find_ofd_files(
 
 
 def read_invoice_files(
-    files: Sequence[Path], limit: int | None = None, guard: PathGuard | None = None, *, origins: list[Path] | None = None
+    files: Sequence[Path], limit: int | None = None, guard: PathGuard | None = None, *, origins: list[Path] | None = None,
+    archive_members: list[ArchiveMember | None] | None = None,
 ) -> list[InvoiceFile]:
     """Read the files found by :func:`find_ofd_files`, expanding ZIP archives.
 
@@ -127,7 +130,7 @@ def read_invoice_files(
         remaining = None if limit is None else limit - len(results)
         if remaining is not None and remaining <= 0:
             break
-        group = _read_path(Path(path), remaining, guard)
+        group = _read_path(Path(path), remaining, guard, archive_members)
         if origins is not None:  # Real discovery inputs, never the combined archive/member display labels.
             origins.extend([Path(path)] * len(group))
         results.extend(group)
@@ -380,9 +383,13 @@ def report_totals(results: Sequence[InvoiceFile], *, exclude_duplicates: bool = 
     return _summarize(results, exclude_duplicates=exclude_duplicates, for_report=True)[0]
 
 
-def _read_path(path: Path, limit: int | None = None, guard: PathGuard | None = None) -> list[InvoiceFile]:
+def _read_path(path: Path, limit: int | None = None, guard: PathGuard | None = None,
+               archive_members: list[ArchiveMember | None] | None = None) -> list[InvoiceFile]:
     results = []
-    for item in iter_document_inputs(path, limit, guard, member_size_limit=MAX_ARCHIVE_MEMBER_SIZE):
+    for item in iter_document_inputs(path, limit, guard, member_size_limit=MAX_ARCHIVE_MEMBER_SIZE,
+                                     capture_members=archive_members is not None):
+        if archive_members is not None:
+            archive_members.append(item.receipt)
         if item.source is None:
             results.append(InvoiceFile(item.file, error=item.error))
         else:
