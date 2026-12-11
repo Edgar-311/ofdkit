@@ -233,6 +233,7 @@ class _Window:
         self._update_sort_headings()
         nav = ttk.Frame(tab)
         nav.pack(fill="x", pady=(6, 4))
+        self.open_selected = self._button(nav, "查看所选原文", self._open_selected_row)
         self.previous_batch = self._button(nav, "上一组", lambda: self._change_batch_page(-1))
         self.next_batch = self._button(nav, "下一组", lambda: self._change_batch_page(1))
         self.batch_count = tk.StringVar(value="检查后可查看记录")
@@ -343,7 +344,7 @@ class _Window:
         self._start("正在打开内置样例…", sample_preview, self._preview_ready)
 
     def _choose_diagnostic_destination(self) -> None:
-        if self.busy:
+        if self.busy or (self.preview is not None and self.preview.batch_label is not None):
             return
         source = self.preview.source if self.preview is not None else None
         name = filedialog.asksaveasfilename(
@@ -383,7 +384,10 @@ class _Window:
         self._clear_hits()
         if preview.source:
             self._remember(preview.source)
-        self.document_name.set(preview.source.name if preview.source else "内置普通文档样例")
+        if preview.batch_label is not None:
+            self.document_name.set(f"批次原文（只读）：{preview.batch_label}")
+        else:
+            self.document_name.set(preview.source.name if preview.source else "内置普通文档样例")
         self._render_page()
         notice = f"，发现 {preview.warning_count} 处读取提示" if preview.warning_count else ""
         self.status.set(f"已读取 {len(preview.pages)} 页{notice}。")
@@ -484,7 +488,7 @@ class _Window:
 
     def _choose_text_destination(self) -> None:
         preview = self.preview
-        if self.busy or preview is None or not preview.pages:
+        if self.busy or preview is None or not preview.pages or preview.batch_label is not None:
             return
         page_spec = self.export_pages.get().strip()
         if page_spec:
@@ -675,11 +679,51 @@ class _Window:
         self._display(self.row_detail, "选中一行可查看来源、金额和提醒。")
         self._sync_controls()
 
-    def _show_selected_row(self, _event: tk.Event) -> None:
+    def _selected_batch_row(self) -> BatchRow | None:
         selected = self.batch_table.selection()
-        if not selected:
+        return self.filtered_rows[int(selected[0])] if self.batch is not None and selected else None
+
+    def _open_selected_row(self) -> None:
+        row = self._selected_batch_row()
+        if self.busy or row is None or row.local_source is None:
             return
-        row = self.filtered_rows[int(selected[0])]
+        batch = self.batch
+        self.preview = None
+        self._invoice_source = None
+        self.page_index = 0
+        self.document_name.set("尚未打开所选原文")
+        self.page_label.set("0 页")
+        self.jump_number.set("")
+        self._clear_hits()
+        self._display(self.preview_text, "尚未打开所选原文。")
+
+        def read() -> Preview | str:
+            try:
+                return row.preview()
+            except OSError:
+                return "文件已移动、无法读取或不在原文件夹内。"
+            except OFDError:
+                return "无法读取这个 OFD 文件。"
+            except ValueError:
+                return "文件已更改或无法读取。"
+
+        def show(result: Preview | str) -> None:
+            if self.batch is not batch or self._selected_batch_row() is not row:
+                self.status.set("选择已改变，未显示先前记录的原文。")
+            elif isinstance(result, str):
+                self.status.set(f"未打开所选原文：{result}可选其他记录，或重新检查。")
+            else:
+                self._preview_ready(result)
+                self.tabs.select(self.reader_tab)
+
+        self._start("正在读取所选原文…", read, show)
+
+    def _show_selected_row(self, _event: tk.Event) -> None:
+        row = self._selected_batch_row()
+        self._sync_controls()
+        if row is None:
+            self._display(self.row_detail, "选中一行可查看来源、金额和提醒。")
+            return
         invoice = row.result.invoice
         lines = [f"文件  {row.result.file}"]
         if invoice is not None:
@@ -687,6 +731,8 @@ class _Window:
                           f"购买方  {row.buyer or '缺少'}    销售方  {row.seller or '缺少'}",
                           f"金额  {invoice.amount_without_tax or '缺少'}    税额  {invoice.tax_amount or '缺少'}    价税合计  {row.total or '缺少'}"))
         lines.extend("• " + message for message in (row.messages or ("无提醒",)))
+        if row.local_source is None:
+            lines.append("此来源仅显示位置。ZIP 成员和内置练习不可直接打开；本机 OFD 须在所选文件夹内。")
         self._display(self.row_detail, "\n".join(lines))
 
     def _show_batch_summary(self) -> None:
@@ -768,13 +814,16 @@ class _Window:
         active = not self.busy
         reader = active and bool(pages)
         batch = active and self.batch is not None
+        row = self._selected_batch_row()
+        snapshot = self.preview is not None and self.preview.batch_label is not None
         states = (
-            (self.diagnostic_button, active), (self.export_current, active and self._invoice_source is not None),
+            (self.open_selected, batch and row is not None and row.local_source is not None),
+            (self.diagnostic_button, active and not snapshot), (self.export_current, active and self._invoice_source is not None),
             (self.open_file, active), (self.open_sample, active), (self.recent_button, active and bool(self.recent_files)),
             (self.previous_page, reader and self.page_index > 0),
             (self.next_page, reader and self.page_index + 1 < len(pages)),
-            (self.copy_text, reader and bool(pages[self.page_index])), (self.save_text, reader),
-            (self.export_pages_entry, reader), (self.jump_entry, reader), (self.jump_button, reader),
+            (self.copy_text, reader and bool(pages[self.page_index])), (self.save_text, reader and not snapshot),
+            (self.export_pages_entry, reader and not snapshot), (self.jump_entry, reader), (self.jump_button, reader),
             (self.search_entry, reader), (self.search_button, reader), (self.clear_search, reader and bool(self.hits)),
             (self.case_toggle, reader),
             (self.try_invoice_sample, active), (self.select_folder, active), (self.select_zip, active),

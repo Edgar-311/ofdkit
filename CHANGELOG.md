@@ -5,6 +5,14 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-11
+
+### Added
+
+- Desktop batch review can open the selected standalone OFD from the scanned folder
+  in a read-only text preview. Sorting, filters and selection are kept when returning.
+  ZIP members and practice files remain location-only; no files are extracted.
+
 ## [0.7.1] - 2026-12-11
 
 ### Fixed
@@ -223,7 +231,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Edgar-311/ofdkit/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/Edgar-311/ofdkit/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/Edgar-311/ofdkit/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/Edgar-311/ofdkit/compare/v0.6.0...v0.6.1

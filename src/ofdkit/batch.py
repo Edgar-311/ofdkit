@@ -114,7 +114,7 @@ def find_ofd_files(
 
 
 def read_invoice_files(
-    files: Sequence[Path], limit: int | None = None, guard: PathGuard | None = None
+    files: Sequence[Path], limit: int | None = None, guard: PathGuard | None = None, *, origins: list[Path] | None = None
 ) -> list[InvoiceFile]:
     """Read the files found by :func:`find_ofd_files`, expanding ZIP archives.
 
@@ -127,7 +127,10 @@ def read_invoice_files(
         remaining = None if limit is None else limit - len(results)
         if remaining is not None and remaining <= 0:
             break
-        results.extend(_read_path(Path(path), remaining, guard))
+        group = _read_path(Path(path), remaining, guard)
+        if origins is not None:  # Real discovery inputs, never the combined archive/member display labels.
+            origins.extend([Path(path)] * len(group))
+        results.extend(group)
     keys = Counter(key for key in map(_duplicate_key, results) if key)
     for result in results:
         key = _duplicate_key(result)

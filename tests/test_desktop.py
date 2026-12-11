@@ -196,6 +196,58 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(failed.read_failures, 1)
             self.assertEqual([r.file for r in failed.rows], ["目录.ofd"])
 
+    def test_batch_preview_refuses_changed_missing_or_nonregular_sources(self):
+        source = self.root / "本地.ofd"
+        source.write_bytes(practice_document("0001"))
+        row, = desktop_data.scan_batch(self.root, False, "", False).rows
+        self.assertEqual(row.preview().pages, ("测试文档",))
+        source.rename(self.root / "存档")
+        with patch.object(desktop_data, "read_preview", side_effect=AssertionError("no stale read")):
+            with self.assertRaises(OSError):
+                row.preview()
+            source.write_bytes(practice_document("0002"))
+            with self.assertRaises(ValueError):
+                row.preview()
+            source.unlink()
+            source.mkdir()
+            with self.assertRaises(ValueError):
+                row.preview()
+
+    def test_batch_preview_keeps_the_scanned_folder_boundary(self):
+        import sys
+        from .test_guard import link_folder
+
+        allowed, outside = self.root / "本批", self.root / "其他"
+        sub = allowed / "子目录"
+        sub.mkdir(parents=True)
+        outside.mkdir()
+        (sub / "同名.ofd").write_bytes(practice_document("0001"))
+        (outside / "同名.ofd").write_bytes(practice_document("0002"))
+        row, = desktop_data.scan_batch(allowed, True, "", False).rows
+        sub.rename(allowed / "旧目录")
+        link_folder(outside, sub, junction=sys.platform == "win32", test=self)
+        with patch.object(desktop_data, "read_preview", side_effect=AssertionError("no outside read")):
+            with self.assertRaises(PermissionError):
+                row.preview()
+
+    def test_archive_sources_are_location_only_even_when_the_labels_match(self):
+        import warnings
+        archive = self.root / "归档.zip"
+        name = "目录/同名.ofd"
+        with zipfile.ZipFile(archive, "w") as package, warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            for number in ("0001", "0002"):
+                package.writestr(name, practice_document(number))
+        for batch in (desktop_data.scan_batch(archive, False, "", False),
+                      desktop_data.scan_batch(self.root, True, "", False)):
+            self.assertEqual([r.number for r in batch.rows], ["0001", "0002"])
+            self.assertEqual(batch.rows[0].file, batch.rows[1].file)
+            self.assertTrue(all(row.local_source is None for row in batch.rows))
+            for row in batch.rows:
+                with self.assertRaisesRegex(ValueError, "仅显示位置"):
+                    row.preview()
+        self.assertEqual(list(self.root.iterdir()), [archive])
+
     def test_bundled_sample_opens_without_selecting_user_files(self):
         demo = desktop_data.sample_preview()
         self.assertIsNone(demo.source)
@@ -298,6 +350,82 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(window.buyer.get(), "原核对条件")
             self.assertTrue(window.exclude_duplicates.get())
             self.assertEqual(window.source, archive)
+
+    @isolated_on_macos
+    def test_selected_batch_original_uses_only_the_selected_file_and_keeps_review_state(self):
+        root, window, wait = self._open_window()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            local = {}
+            for name, value in (("甲", "53.00"), ("乙", "79.50")):
+                sub = folder / name
+                sub.mkdir()
+                path = sub / "同名.ofd"
+                fields = {"发票号码": "0001", "价税合计": value}
+                path.write_bytes(OFDBuilder(custom_data=fields).build([[Text(name, 10, 20)], [Text("第2页 " + name, 10, 20)]]))
+                local[name] = path
+            (folder / "普通.ofd").write_bytes(OFDBuilder().build([[Text("无发票练习", 10, 20)]]))
+            (folder / "坏.ofd").write_bytes(b"synthetic invalid document")
+            archive = folder / "材料.zip"
+            archive.write_bytes(zip_parts({"同名.ofd": practice_document("0099")}))
+
+            window.open_path(local["甲"])
+            wait(window)
+            self.assertEqual(window._invoice_source, local["甲"])
+            window.open_path(folder)
+            window.recursive.set(True)
+            window.check_batch.invoke()
+            wait(window)
+            batch = window.batch
+            window.filter_status.set("重复号码")
+            window._apply_filter()
+            window._sort_batch("amount")
+            window._sort_batch("amount")
+            window.batch_table.selection_set("0")
+            root.update()
+            self.assertEqual(Path(window.filtered_rows[0].file).parts, ("乙", "同名.ofd"))
+            window.open_selected.invoke()
+            wait(window)
+            self.assertEqual(window.tabs.select(), str(window.reader_tab))
+            self.assertEqual(window.preview.pages, ("乙", "第2页 乙"))
+            self.assertIn("批次原文（只读）", window.document_name.get())
+            window.next_page.invoke()
+            self.assertIn("第2页 乙", window.preview_text.get("1.0", "end"))
+            self.assertTrue(window.export_current.instate(["disabled"]))
+            self.assertTrue(window.save_text.instate(["disabled"]))
+            self.assertTrue(window.diagnostic_button.instate(["disabled"]))
+            self.assertEqual(window.recent_files, [local["甲"]])
+            with patch.object(desktop.filedialog, "asksaveasfilename", side_effect=AssertionError):
+                window._shortcut_save(None)
+            window.tabs.select(window.batch_tab)
+            self.assertIs(window.batch, batch)
+            self.assertEqual(window.filter_status.get(), "重复号码")
+            self.assertEqual(window.batch_table.selection(), ("0",))
+
+            for mode in ("普通文档", "读取失败"):
+                window.filter_status.set(mode)
+                window._apply_filter()
+                window.batch_table.selection_set("0")
+                root.update()
+                window.open_selected.invoke()
+                wait(window)
+                if mode == "普通文档":
+                    self.assertEqual(window.preview.pages, ("无发票练习",))
+                    window.tabs.select(window.batch_tab)
+                else:
+                    self.assertEqual(window.tabs.select(), str(window.batch_tab))
+                    self.assertIn("未打开所选原文", window.status.get())
+                    self.assertIsNone(window.preview)
+                    self.assertIsNone(window._invoice_source)
+            window.open_path(archive)
+            self.assertTrue(window.open_selected.instate(["disabled"]))
+            for button in (window.check_batch, window.try_invoice_sample):
+                button.invoke()
+                wait(window)
+                window.batch_table.selection_set("0")
+                root.update()
+                self.assertTrue(window.open_selected.instate(["disabled"]))
+                self.assertIn("仅显示位置", window.row_detail.get("1.0", "end"))
 
     @isolated_on_macos
     def test_mixed_batch_does_not_show_a_first_file_reference_in_either_order(self):

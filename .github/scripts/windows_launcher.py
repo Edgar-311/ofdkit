@@ -5,6 +5,7 @@ import sys
 
 def main() -> int:
     if sys.argv[1:] == ["--self-test"]:
+        import time
         import tkinter
         from dataclasses import replace
         from pathlib import Path
@@ -13,7 +14,8 @@ def main() -> int:
 
         from ofdkit.batch import InvoiceFile
         from ofdkit.desktop import _Window
-        from ofdkit.desktop_data import sample_preview, save_batch, scan_invoice_sample
+        from ofdkit.desktop_data import sample_preview, save_batch, scan_batch, scan_invoice_sample
+        from ofdkit.onboarding import sample_resource
         from ofdkit.xlsx import write_invoices_xlsx
 
         root = tkinter.Tk()
@@ -29,7 +31,21 @@ def main() -> int:
             if len(batch.rows) != 3 or sum(row.result.duplicate for row in batch.rows) != 2:
                 return 2
             with TemporaryDirectory() as directory:
-                report = save_batch(batch, Path(directory) / "样例.xlsx")
+                folder = Path(directory)
+                (folder / "普通样例.ofd").write_bytes(sample_resource().read_bytes())
+                window.tabs.select(window.batch_tab)
+                window._batch_ready(scan_batch(folder, False, "", False))
+                window.batch_table.selection_set("0")
+                root.update()
+                window.open_selected.invoke()
+                end = time.monotonic() + 5
+                while window.busy and time.monotonic() < end:
+                    root.update()
+                    time.sleep(0.01)
+                if (window.tabs.select() != str(window.reader_tab) or not window.preview
+                        or window.preview.batch_label != "普通样例.ofd" or window.preview.pages != sample.pages):
+                    return 2
+                report = save_batch(batch, folder / "样例.xlsx")
                 with ZipFile(report) as workbook:
                     if workbook.testzip() is not None or "xl/workbook.xml" not in workbook.namelist():
                         return 2
