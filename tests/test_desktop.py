@@ -213,6 +213,49 @@ class DesktopTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 row.preview()
 
+    def test_source_must_stay_the_same_across_the_batch_read(self):
+        import os
+        path = self.root / "核对.ofd"
+        read = desktop_data.read_invoice_files
+        for mode in ("replaced", "resized", "retimed", "removed"):
+            with self.subTest(mode=mode):
+                path.write_bytes(practice_document("0001"))
+
+                def changed(*args, **kwargs):
+                    rows = read(*args, **kwargs)
+                    if mode == "replaced":
+                        path.rename(self.root / "旧件")
+                        path.write_bytes(practice_document("0002"))
+                    elif mode == "resized":
+                        with path.open("ab") as f:
+                            f.write(b"synthetic change")
+                    elif mode == "retimed":
+                        t = path.stat().st_mtime_ns + 2_000_000_000
+                        os.utime(path, ns=(t, t))
+                    else:
+                        path.unlink()
+                    return rows
+
+                with patch.object(desktop_data, "read_invoice_files", side_effect=changed):
+                    row, = desktop_data.scan_batch(self.root, False, "", False).rows
+                self.assertEqual(row.number, "0001", "the original scan output is preserved")
+                self.assertTrue(row.local_unavailable)
+                self.assertIsNone(row.local_source)
+                with self.assertRaises(ValueError):
+                    row.preview()
+
+    def test_blank_page_can_open_but_all_unreadable_pages_cannot(self):
+        source = self.root / "普通.ofd"
+        parts = OFDBuilder().parts([[]])
+        source.write_bytes(zip_parts(parts))
+        row, = desktop_data.scan_batch(self.root, False, "", False).rows
+        self.assertEqual(row.preview().pages, ("",))
+        del parts["Doc_0/Pages/Page_0/Content.xml"]
+        source.write_bytes(zip_parts(parts))
+        row, = desktop_data.scan_batch(self.root, False, "", False).rows
+        with self.assertRaisesRegex(desktop_data.OFDError, "没有可读取的页面"):
+            row.preview()
+
     def test_batch_preview_keeps_the_scanned_folder_boundary(self):
         import sys
         from .test_guard import link_folder

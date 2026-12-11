@@ -127,20 +127,28 @@ class ScannedOFD:
             return None
         return cls(path, guard, identity) if stat.S_ISREG(identity.st_mode) else None
 
+    def matches(self, current: os.stat_result) -> bool:
+        return (stat.S_ISREG(current.st_mode) and os.path.samestat(current, self.identity)
+                and (current.st_size, current.st_mtime_ns) == (self.identity.st_size, self.identity.st_mtime_ns))
+
+    def still_current(self) -> bool:
+        try:
+            return self.matches(self.guard.check(self.path).stat())
+        except OSError:
+            return False
+
     def read(self) -> Preview:
         # Check the original scan boundary and identity, then parse the checked handle itself.
-        def unchanged(current: os.stat_result) -> bool:
-            return (stat.S_ISREG(current.st_mode) and os.path.samestat(current, self.identity)
-                    and (current.st_size, current.st_mtime_ns) == (self.identity.st_size, self.identity.st_mtime_ns))
-
-        if not unchanged(self.guard.check(self.path).stat()):
+        if not self.matches(self.guard.check(self.path).stat()):
             raise ValueError("文件已更改，请重新检查。")
         with self.guard.open(self.path) as stream:
-            if not unchanged(os.fstat(stream.fileno())):
+            if not self.matches(os.fstat(stream.fileno())):
                 raise ValueError("文件已更改，请重新检查。")
             preview = read_preview(stream)
-            if not unchanged(os.fstat(stream.fileno())):
+            if not self.matches(os.fstat(stream.fileno())):
                 raise ValueError("文件已更改，请重新检查。")
+            if len(preview.unreadable_pages) == len(preview.pages):
+                raise OFDError("没有可读取的页面。")
             return preview
 
 
@@ -158,6 +166,7 @@ class BatchRow:
     statuses: tuple[str, ...]
     search_key: str
     local_source: ScannedOFD | None = None
+    local_unavailable: bool = False
 
     @property
     def label(self) -> str:
@@ -183,7 +192,8 @@ class Batch:
         return f"整批 {len(self.rows)} 条，读取失败 {self.read_failures} 条"
 
 
-def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | None = None) -> BatchRow:
+def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | None = None, *,
+               local_unavailable: bool = False) -> BatchRow:
     invoice = result.invoice
     path = Path(result.file)
     label = str(path.relative_to(directory)) if path.is_relative_to(directory) else str(path)
@@ -206,7 +216,7 @@ def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | 
     buyer = (invoice.buyer.name or "") if invoice else ""
     total = (invoice.total_amount or "") if invoice else ""
     key = "\n".join((label, number, seller, buyer, issue_date, total, *messages, *statuses)).casefold()
-    return BatchRow(result, label, issue_date, number, seller, buyer, total, parse_amount(total), messages, tuple(statuses), key, local_source)
+    return BatchRow(result, label, issue_date, number, seller, buyer, total, parse_amount(total), messages, tuple(statuses), key, local_source, local_unavailable)
 
 
 def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bool) -> Batch:
@@ -244,7 +254,10 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
         extra = [finding_text(item) for item in reviewed.findings if item.code in _REVIEW_WARNING_CODES]
         if result.invoice is not None and extra:
             result.invoice = replace(result.invoice, warnings=[*result.invoice.warnings, *extra])
-    rows = tuple(_batch_row(result, directory, direct.get(origin)) for result, origin in zip(results, origins, strict=True))
+    # Never offer a file that changed between discovery and completion of the batch read.
+    stable = {p: ref for p, ref in direct.items() if ref is not None and ref.still_current()}
+    rows = tuple(_batch_row(result, directory, stable.get(origin), local_unavailable=origin in direct and origin not in stable)
+                 for result, origin in zip(results, origins, strict=True))
     totals = report_totals(results, exclude_duplicates=exclude_duplicates)
     return Batch(files, results, exclude_duplicates, summary_text(totals), rows, totals["errors"])
 

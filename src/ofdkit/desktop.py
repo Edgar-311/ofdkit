@@ -435,7 +435,8 @@ class _Window:
         shown = content[:_PREVIEW_CHARS]
         display = shown
         if len(shown) < len(content):
-            display += "\n\n……本页文字较长，可保存完整文字。"
+            display += ("\n\n……本页文字较长，批次预览仅显示前一部分。" if self.preview.batch_label is not None
+                        else "\n\n……本页文字较长，可保存完整文字。")
         if not display:
             display = "本页未能读取。" if self.page_index + 1 in self.preview.unreadable_pages else "本页没有可提取的文字，可能是扫描页。"
         self._display(self.preview_text, display)
@@ -731,8 +732,10 @@ class _Window:
                           f"购买方  {row.buyer or '缺少'}    销售方  {row.seller or '缺少'}",
                           f"金额  {invoice.amount_without_tax or '缺少'}    税额  {invoice.tax_amount or '缺少'}    价税合计  {row.total or '缺少'}"))
         lines.extend("• " + message for message in (row.messages or ("无提醒",)))
-        if row.local_source is None:
-            lines.append("此来源仅显示位置。ZIP 成员和内置练习不可直接打开；本机 OFD 须在所选文件夹内。")
+        if row.local_unavailable:
+            lines.append("本机文件已变化、无法访问或不在原文件夹内；仅显示位置，请重新检查。")
+        elif row.local_source is None:
+            lines.append("ZIP 成员和内置练习仅显示位置，不可直接打开。")
         self._display(self.row_detail, "\n".join(lines))
 
     def _show_batch_summary(self) -> None:
