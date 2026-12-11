@@ -85,8 +85,12 @@ def table_report(results: Sequence[InvoiceFile]) -> str:
     return "\n".join(lines)
 
 
+def duplicate_review_notice(groups: int) -> str:
+    return f"有 {groups} 组同号记录信息不一致或金额不完整，需人工核对；不提供排重参考合计。"
+
+
 def summary_text(totals: dict[str, Any]) -> str:
-    """The counts and sums from :func:`ofdkit.batch.summary` as a sentence or two."""
+    """Only present a duplicate reference when the groups were checked."""
     counts = [f"{totals['invoices']} 张发票"]
     if totals["without_invoice_data"]:
         counts.append(f"{totals['without_invoice_data']} 个不是发票")
@@ -112,10 +116,13 @@ def summary_text(totals: dict[str, Any]) -> str:
         if totals["duplicate_review_groups"]:
             text += f"\n有 {totals['duplicate_review_groups']} 组同号发票信息不一致或金额不完整，仍按原记录计算，请人工核对。"
     elif totals["duplicates"]:
-        text += (
-            f"\n有 {totals['duplicates']} 个文件和别的文件是同一张发票（发票号码相同），"
-            f"重复的只算一次的话，价税合计 {money(totals['total_amount_sum_without_duplicates'])} 元。"
-        )
+        groups = totals.get("duplicate_review_groups")
+        if groups is None:  # A machine summary alone does not confirm copies.
+            text += "\n发现同号记录，需核对是否为一致副本。"
+        elif groups:
+            text += "\n" + duplicate_review_notice(groups)
+        else:
+            text += f"\n全表参考：一致副本只算一次，价税合计 {money(totals['total_amount_sum_without_duplicates'])} 元。"
     return text
 
 

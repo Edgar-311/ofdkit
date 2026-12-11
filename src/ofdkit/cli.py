@@ -23,7 +23,7 @@ from .batch import (
     invoice_row,
     problems,
     read_invoice_files,
-    summary,
+    report_totals,
 )
 from .document import OFDDocument
 from .errors import OFDError
@@ -221,7 +221,7 @@ def _show(args: argparse.Namespace) -> int:
     check_buyer(results, args.buyer)
     print(table_report(results))
     print()
-    print(summary_text(summary(results)))
+    print(summary_text(report_totals(results)))
     if any(result.invoice for result in results):
         quoted = " ".join(_quote(path) for path in args.paths)
         flags = (" -r" if args.recursive else "") + "".join(f" --buyer {_quote(value)}" for value in args.buyer)
@@ -334,7 +334,7 @@ def _batch(args: argparse.Namespace) -> int:
     else:
         _write_csv(sys.stdout, [invoice_row(result) for result in results])
 
-    _say(summary_text(summary(results, exclude_duplicates=args.exclude_duplicates)))
+    _say(summary_text(report_totals(results, exclude_duplicates=args.exclude_duplicates)))
     unreadable = [result for result in results if result.error and result.error != NO_INVOICE]
     for result in unreadable[:5]:
         _say(f"  {result.file}：{problems(result)[0]}")

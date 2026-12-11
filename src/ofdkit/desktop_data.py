@@ -12,7 +12,9 @@ from importlib import resources
 from pathlib import Path
 from typing import Literal
 
-from .batch import COLUMNS, NO_INVOICE, InvoiceFile, check_buyer, find_ofd_files, invoice_row, problems, read_invoice_files, summary
+from .batch import (
+    COLUMNS, NO_INVOICE, InvoiceFile, check_buyer, find_ofd_files, invoice_row, problems, read_invoice_files, report_totals,
+)
 from .document import OFDDocument
 from .errors import OFDError
 from .export_output import atomic_output, output_path
@@ -195,7 +197,7 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
         if result.invoice is not None and extra:
             result.invoice = replace(result.invoice, warnings=[*result.invoice.warnings, *extra])
     rows = tuple(_batch_row(result, directory) for result in results)
-    totals = summary(results, exclude_duplicates=exclude_duplicates)
+    totals = report_totals(results, exclude_duplicates=exclude_duplicates)
     return Batch(files, results, exclude_duplicates, summary_text(totals), rows, totals["errors"])
 
 
