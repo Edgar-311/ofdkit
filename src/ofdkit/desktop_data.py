@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import csv
 import io
+import os
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from importlib import resources
 from pathlib import Path
-from typing import Literal
+from typing import BinaryIO, Literal
 
+from ._guard import PathGuard
 from .batch import (
     COLUMNS, NO_INVOICE, InvoiceFile, check_buyer, find_ofd_files, invoice_row, problems, read_invoice_files, report_totals,
 )
@@ -32,6 +35,7 @@ class Preview:
     pages: tuple[str, ...]
     warning_count: int
     unreadable_pages: tuple[int, ...] = ()
+    batch_label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -43,7 +47,7 @@ class TextHit:
     snippet: str
 
 
-def read_preview(source: Path | bytes) -> Preview:
+def read_preview(source: Path | bytes | BinaryIO) -> Preview:
     with OFDDocument(source) as document:
         pages = []
         unreadable = []
@@ -109,6 +113,46 @@ _REVIEW_WARNING_CODES = frozenset((
 
 
 @dataclass(frozen=True)
+class ScannedOFD:
+    path: Path
+    guard: PathGuard
+    identity: os.stat_result
+
+    @classmethod
+    def capture(cls, path: Path, guard: PathGuard) -> ScannedOFD | None:
+        path = path.absolute()
+        try:
+            identity = guard.check(path).stat()
+        except OSError:
+            return None
+        return cls(path, guard, identity) if stat.S_ISREG(identity.st_mode) else None
+
+    def matches(self, current: os.stat_result) -> bool:
+        return (stat.S_ISREG(current.st_mode) and os.path.samestat(current, self.identity)
+                and (current.st_size, current.st_mtime_ns) == (self.identity.st_size, self.identity.st_mtime_ns))
+
+    def still_current(self) -> bool:
+        try:
+            return self.matches(self.guard.check(self.path).stat())
+        except OSError:
+            return False
+
+    def read(self) -> Preview:
+        # Check the original scan boundary and identity, then parse the checked handle itself.
+        if not self.matches(self.guard.check(self.path).stat()):
+            raise ValueError("文件已更改，请重新检查。")
+        with self.guard.open(self.path) as stream:
+            if not self.matches(os.fstat(stream.fileno())):
+                raise ValueError("文件已更改，请重新检查。")
+            preview = read_preview(stream)
+            if not self.matches(os.fstat(stream.fileno())):
+                raise ValueError("文件已更改，请重新检查。")
+            if len(preview.unreadable_pages) == len(preview.pages):
+                raise OFDError("没有可读取的页面。")
+            return preview
+
+
+@dataclass(frozen=True)
 class BatchRow:
     result: InvoiceFile
     file: str
@@ -121,10 +165,17 @@ class BatchRow:
     messages: tuple[str, ...]
     statuses: tuple[str, ...]
     search_key: str
+    local_source: ScannedOFD | None = None
+    local_unavailable: bool = False
 
     @property
     def label(self) -> str:
         return "、".join(self.statuses) or "无提醒"
+
+    def preview(self) -> Preview:
+        if self.local_source is None:
+            raise ValueError("此来源仅显示位置，不可直接打开。")
+        return replace(self.local_source.read(), batch_label=self.file)
 
 
 @dataclass(frozen=True)
@@ -141,7 +192,8 @@ class Batch:
         return f"整批 {len(self.rows)} 条，读取失败 {self.read_failures} 条"
 
 
-def _batch_row(result: InvoiceFile, directory: Path) -> BatchRow:
+def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | None = None, *,
+               local_unavailable: bool = False) -> BatchRow:
     invoice = result.invoice
     path = Path(result.file)
     label = str(path.relative_to(directory)) if path.is_relative_to(directory) else str(path)
@@ -164,10 +216,12 @@ def _batch_row(result: InvoiceFile, directory: Path) -> BatchRow:
     buyer = (invoice.buyer.name or "") if invoice else ""
     total = (invoice.total_amount or "") if invoice else ""
     key = "\n".join((label, number, seller, buyer, issue_date, total, *messages, *statuses)).casefold()
-    return BatchRow(result, label, issue_date, number, seller, buyer, total, parse_amount(total), messages, tuple(statuses), key)
+    return BatchRow(result, label, issue_date, number, seller, buyer, total, parse_amount(total), messages, tuple(statuses), key, local_source, local_unavailable)
 
 
 def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bool) -> Batch:
+    folder = source.is_dir()
+    guard = PathGuard(source) if folder else None
     files, missing = find_ofd_files([source], recursive)
     if missing:
         raise ValueError(f"找不到 {missing[0]}。请重新选择。")
@@ -175,7 +229,7 @@ def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bo
         hint = "可以勾选“包含子文件夹”后重新检查。" if not recursive else ""
         raise ValueError(f"这个文件夹里没有找到 OFD 文件。{hint}")
 
-    return _review_files(files, source if source.is_dir() else source.parent, buyer, exclude_duplicates)
+    return _review_files(files, source if folder else source.parent, buyer, exclude_duplicates, preview_guard=guard)
 
 
 def review_one_file(source: Path) -> Batch:
@@ -185,8 +239,12 @@ def review_one_file(source: Path) -> Batch:
     return _review_files([source], source.parent, "", False)
 
 
-def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplicates: bool) -> Batch:
-    results = read_invoice_files(files)
+def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplicates: bool, *,
+                  preview_guard: PathGuard | None = None) -> Batch:
+    direct = {p: ScannedOFD.capture(p, preview_guard) for p in files
+              if preview_guard is not None and p.suffix.lower() == ".ofd"}
+    origins: list[Path] = []
+    results = read_invoice_files(files, origins=origins)
     if buyer:
         check_buyer(results, [buyer])
     # Add checks that the original batch report does not perform. The desktop
@@ -196,7 +254,10 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
         extra = [finding_text(item) for item in reviewed.findings if item.code in _REVIEW_WARNING_CODES]
         if result.invoice is not None and extra:
             result.invoice = replace(result.invoice, warnings=[*result.invoice.warnings, *extra])
-    rows = tuple(_batch_row(result, directory) for result in results)
+    # Never offer a file that changed between discovery and completion of the batch read.
+    stable = {p: ref for p, ref in direct.items() if ref is not None and ref.still_current()}
+    rows = tuple(_batch_row(result, directory, stable.get(origin), local_unavailable=origin in direct and origin not in stable)
+                 for result, origin in zip(results, origins, strict=True))
     totals = report_totals(results, exclude_duplicates=exclude_duplicates)
     return Batch(files, results, exclude_duplicates, summary_text(totals), rows, totals["errors"])
 
