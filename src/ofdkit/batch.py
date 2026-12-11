@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -117,7 +117,7 @@ def find_ofd_files(
 
 def read_invoice_files(
     files: Sequence[Path], limit: int | None = None, guard: PathGuard | None = None, *, origins: list[Path] | None = None,
-    archive_members: list[ArchiveMember | None] | None = None,
+    archive_members: list[ArchiveMember | None] | None = None, on_record: Callable[[], None] | None = None,
 ) -> list[InvoiceFile]:
     """Read the files found by :func:`find_ofd_files`, expanding ZIP archives.
 
@@ -130,7 +130,7 @@ def read_invoice_files(
         remaining = None if limit is None else limit - len(results)
         if remaining is not None and remaining <= 0:
             break
-        group = _read_path(Path(path), remaining, guard, archive_members)
+        group = _read_path(Path(path), remaining, guard, archive_members, on_record)
         if origins is not None:  # Real discovery inputs, never the combined archive/member display labels.
             origins.extend([Path(path)] * len(group))
         results.extend(group)
@@ -384,7 +384,7 @@ def report_totals(results: Sequence[InvoiceFile], *, exclude_duplicates: bool = 
 
 
 def _read_path(path: Path, limit: int | None = None, guard: PathGuard | None = None,
-               archive_members: list[ArchiveMember | None] | None = None) -> list[InvoiceFile]:
+               archive_members: list[ArchiveMember | None] | None = None, on_record: Callable[[], None] | None = None) -> list[InvoiceFile]:
     results = []
     for item in iter_document_inputs(path, limit, guard, member_size_limit=MAX_ARCHIVE_MEMBER_SIZE,
                                      capture_members=archive_members is not None):
@@ -394,6 +394,8 @@ def _read_path(path: Path, limit: int | None = None, guard: PathGuard | None = N
             results.append(InvoiceFile(item.file, error=item.error))
         else:
             results.append(_read_one(item.file, item.source, guard))
+        if on_record is not None:
+            on_record()  # One completed result, including ordinary documents and read failures.
     return results
 
 

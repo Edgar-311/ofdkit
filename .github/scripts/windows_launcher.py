@@ -15,7 +15,7 @@ def main() -> int:
 
         from ofdkit.batch import InvoiceFile
         from ofdkit.desktop import _Window
-        from ofdkit.desktop_data import sample_preview, save_batch, scan_batch, scan_invoice_sample
+        from ofdkit.desktop_data import sample_preview, save_batch, scan_invoice_sample
         from ofdkit.onboarding import sample_resource
         from ofdkit.xlsx import write_invoices_xlsx
 
@@ -40,18 +40,23 @@ def main() -> int:
                     z.writestr("说明.txt", b"synthetic note")
                     z.writestr("同名.ofd", sample_resource().read_bytes())
                     z.writestr("同名.ofd", b"not an OFD")  # Name-only lookup would choose this one.
-                for source, expected in ((folder, "普通样例.ofd"), (archive, "包内第 2 项")):
-                    window.tabs.select(window.batch_tab)
-                    window._batch_ready(scan_batch(source, False, "", False))
-                    index = next(i for i, row in enumerate(window.filtered_rows) if row.local_source is not None)
-                    window.batch_table.selection_set(str(index))
-                    root.update()
-                    window.open_selected.invoke()
+                def wait_for_job():
                     end = time.monotonic() + 5
                     while window.busy and time.monotonic() < end:
                         root.update()
                         time.sleep(0.01)
-                    if (window.tabs.select() != str(window.reader_tab) or not window.preview
+                    return not window.busy
+
+                for source, expected in ((folder, "普通样例.ofd"), (archive, "包内第 2 项")):
+                    window.open_path(source)
+                    window.check_batch.invoke()
+                    if not wait_for_job() or window.batch is None:
+                        return 2
+                    index = next(i for i, row in enumerate(window.filtered_rows) if row.local_source is not None)
+                    window.batch_table.selection_set(str(index))
+                    root.update()
+                    window.open_selected.invoke()
+                    if (not wait_for_job() or window.tabs.select() != str(window.reader_tab) or not window.preview
                             or expected not in (window.preview.batch_label or "") or window.preview.pages != sample.pages):
                         return 2
                 report = save_batch(batch, folder / "样例.xlsx")

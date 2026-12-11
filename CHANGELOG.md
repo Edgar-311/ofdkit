@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-11
+
+### Changed
+
+- Long desktop batch checks now show how many records have been processed, including
+  ordinary documents and read failures. While the results are being summarized, the
+  status says so. Short scans go straight to the final count; no extra scan or estimated
+  percentage is used.
+
 ## [0.9.0] - 2026-12-11
 
 ### Added
@@ -240,7 +249,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/Edgar-311/ofdkit/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Edgar-311/ofdkit/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Edgar-311/ofdkit/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/Edgar-311/ofdkit/compare/v0.7.0...v0.7.1

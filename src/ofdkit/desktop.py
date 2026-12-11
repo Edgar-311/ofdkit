@@ -6,6 +6,8 @@ import queue
 import sys
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
+from time import monotonic
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +43,8 @@ except (ImportError, OSError):
 _PREVIEW_CHARS = 250_000
 _BATCH_PAGE_SIZE = 250
 _RECENT_LIMIT = 8
+_SCAN_PROGRESS_DELAY = 1.0
+_SCAN_PROGRESS_INTERVAL = 0.25
 _BATCH_COLUMNS: tuple[tuple[BatchColumn, str, int], ...] = (
     ("status", "状态", 118),
     ("date", "开票日期", 100),
@@ -49,6 +53,13 @@ _BATCH_COLUMNS: tuple[tuple[BatchColumn, str, int], ...] = (
     ("amount", "价税合计", 96),
     ("file", "文件", 230),
 )
+
+
+@dataclass(frozen=True)
+class _ScanNotice:
+    token: object
+    count: int
+    summarizing: bool
 
 
 def main(initial_path: str | Path | None = None) -> int:
@@ -87,7 +98,10 @@ class _Window:
         self.filtered_rows: list[BatchRow] = []
         self.batch_page = 0
         self.busy = False
-        self.result_queue: queue.Queue[tuple[Callable[[Any], None], Any, Exception | None]] = queue.Queue()
+        self.result_queue: queue.Queue[_ScanNotice | tuple[Callable[[Any], None], Any, Exception | None, object | None]] = queue.Queue()
+        self._scan_notice: _ScanNotice | None = None
+        self._shown_notice: _ScanNotice | None = None
+        self._scan_started = 0.0
 
         root.title("ofdkit · OFD 文件工具")
         root.geometry("995x730")
@@ -590,6 +604,7 @@ class _Window:
         self.status.set("可以检查文件，或先选择核对选项。")
 
     def _clear_batch(self, *_: str) -> None:
+        self._scan_notice = self._shown_notice = None
         if self.batch is not None:
             self.status.set("核对条件已变更，请重新检查。")
         self.batch = None
@@ -607,7 +622,21 @@ class _Window:
         if source is None:
             self._start("正在检查内置练习…", lambda: scan_invoice_sample(buyer, exclude_duplicates), self._batch_ready)
         else:
-            self._start("正在检查文件…", lambda: scan_batch(source, recursive, buyer, exclude_duplicates), self._batch_ready)
+            token = object()
+            self._scan_started = monotonic()
+            self._scan_notice = _ScanNotice(token, 0, False)
+            next_update = self._scan_started
+
+            def progress(count: int, summarizing: bool) -> None:
+                # Worker: send counts only, at most four times a second plus the phase change.
+                nonlocal next_update
+                now = monotonic()
+                if summarizing or now >= next_update:
+                    self.result_queue.put(_ScanNotice(token, count, summarizing))
+                    next_update = now + _SCAN_PROGRESS_INTERVAL
+
+            self._start("正在检查文件…", lambda: scan_batch(source, recursive, buyer, exclude_duplicates,
+                                                       progress=progress), self._batch_ready)
 
     def _batch_ready(self, batch: Batch) -> None:
         self.batch = batch
@@ -790,25 +819,44 @@ class _Window:
         self.progress.start(12)
         self._sync_controls()
 
+        token = self._scan_notice.token if self._scan_notice is not None else None
+
         def run() -> None:
             try:
                 result = job()
             except Exception as exc:
-                self.result_queue.put((receive, None, exc))
+                self.result_queue.put((receive, None, exc, token))
             else:
-                self.result_queue.put((receive, result, None))
+                self.result_queue.put((receive, result, None, token))
 
         threading.Thread(target=run, daemon=True).start()
         self.root.after(50, self._receive)
 
     def _receive(self) -> None:
-        try:
-            receive, result, error = self.result_queue.get_nowait()
-        except queue.Empty:
-            self.root.after(50, self._receive)
-            return
+        while True:
+            try:
+                event = self.result_queue.get_nowait()
+            except queue.Empty:
+                current = self._scan_notice
+                if (current is not None and current != self._shown_notice
+                        and monotonic() - self._scan_started >= _SCAN_PROGRESS_DELAY):
+                    suffix = "，正在汇总…" if current.summarizing else "…"
+                    self.status.set(f"已检查 {current.count} 条{suffix}")
+                    self._shown_notice = current
+                self.root.after(50, self._receive)
+                return
+            if not isinstance(event, _ScanNotice):
+                receive, result, error, token = event
+                break  # An available completion takes precedence over progress.
+            if self._scan_notice is not None and event.token is self._scan_notice.token:
+                self._scan_notice = event
+        current = self._scan_notice
+        self._scan_notice = self._shown_notice = None
         self.busy = False
         self.progress.stop()
+        if token is not None and (current is None or token is not current.token):
+            self._sync_controls()
+            return  # This batch was invalidated before its worker returned.
         if error is None:
             receive(result)
         else:
