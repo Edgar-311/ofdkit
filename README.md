@@ -4,7 +4,9 @@
 
 用 Windows 把一批 OFD 电子发票汇总到 Excel，不用逐张抄票号和金额。ofdkit 在本机读取发票文件夹或 ZIP，导出“发票”和“明细”两张表，标出重复号码，保留长票号开头的 0。
 
-**先用虚构发票试一次：**在 [Windows 发布页](https://github.com/Edgar-311/ofdkit/releases)选择 v0.6.0 或更新版本，下载 `ofdkit-*-windows-x64.zip`，完整解压后双击 `ofdkit.exe`。打开“批量复核”，点“试用发票样例”，看到 3 条记录后点“导出全部…”。不用准备自己的发票，也不用安装 Python。[桌面操作指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md)
+[下载 Windows 64 位便携版](https://github.com/Edgar-311/ofdkit/releases/latest)。在发布说明顶部点击 Windows 64 位便携版的 ZIP 链接，完整解压后双击 `ofdkit.exe`。
+
+**先用虚构发票试一次：** 打开“批量复核”，点“试用发票样例”，看到 3 条记录后点“导出全部…”。不用准备自己的发票，也不用安装 Python。[桌面操作指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md)
 
 ofdkit 也可用作 Python 工具，读取 OFD 文字、提取发票字段或接入 AI。
 
