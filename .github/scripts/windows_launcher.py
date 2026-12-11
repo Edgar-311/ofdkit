@@ -6,12 +6,15 @@ import sys
 def main() -> int:
     if sys.argv[1:] == ["--self-test"]:
         import tkinter
+        from dataclasses import replace
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from zipfile import ZipFile
 
+        from ofdkit.batch import InvoiceFile
         from ofdkit.desktop import _Window
         from ofdkit.desktop_data import sample_preview, save_batch, scan_invoice_sample
+        from ofdkit.xlsx import write_invoices_xlsx
 
         root = tkinter.Tk()
         try:
@@ -28,7 +31,17 @@ def main() -> int:
             with TemporaryDirectory() as directory:
                 report = save_batch(batch, Path(directory) / "样例.xlsx")
                 with ZipFile(report) as workbook:
-                    return 0 if workbook.testzip() is None and "xl/workbook.xml" in workbook.namelist() else 2
+                    if workbook.testzip() is not None or "xl/workbook.xml" not in workbook.namelist():
+                        return 2
+                # Exercise the default conflict report inside the frozen exe, using only synthetic fields.
+                original = batch.results[0]
+                if original.invoice is None:
+                    return 2
+                partial = InvoiceFile("incomplete.ofd", invoice=replace(original.invoice, total_amount=None))
+                write_invoices_xlsx([original, partial], report)
+                with ZipFile(report) as workbook:
+                    strings = workbook.read("xl/sharedStrings.xml").decode("utf-8")
+                    return 0 if "1 组同号记录" in strings and "不提供排重参考合计" in strings else 2
         finally:
             root.destroy()
 

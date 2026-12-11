@@ -300,6 +300,49 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(window.source, archive)
 
     @isolated_on_macos
+    def test_mixed_batch_does_not_show_a_first_file_reference_in_either_order(self):
+        from .test_amounts import amounts_ofd
+        from .test_batch import invoice_ofd, plain_ofd
+
+        _, window, wait = self._open_window()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for left, right in (("53.00", "79.50"), ("79.50", "53.00")):
+                archive = folder / "合成.zip"
+                archive.write_bytes(zip_parts({
+                    "1.ofd": invoice_ofd("0001", "106.00"), "2.ofd": invoice_ofd("0001", "106.00"),
+                    "3.ofd": invoice_ofd("0002", left), "4.ofd": invoice_ofd("0002", right),
+                    "5.ofd": invoice_ofd("0003", "0.00"), "6.ofd": amounts_ofd("0003", None, "0.00", "0.00"),
+                    "7.ofd": plain_ofd(), "8.ofd": b"unreadable synthetic document",
+                }))
+                window.open_path(archive)
+                window.check_batch.invoke()
+                wait(window)
+                self.assertEqual(window.batch.count_text, "整批 8 条，读取失败 1 条")
+                self.assertIn("价税合计 344.50 元", window.batch.review)
+                self.assertIn("2 组同号记录", window.batch.review)
+                self.assertIn("1 张缺少", window.batch.review)
+                # Export All must use all eight rows even with only the consistent pair visible.
+                window.filter_query.set("0001")
+                window._apply_filter()
+                self.assertEqual(len(window.filtered_rows), 2)
+                for button, count, total, reference in ((window.export_all, 8, "344.50", None),
+                                                       (window.export_filtered, 2, "212.00", "106.00")):
+                    output = folder / f"结果{count}.xlsx"
+                    with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)):
+                        button.invoke()
+                    wait(window)
+                    with zipfile.ZipFile(output) as workbook:
+                        ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                        sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+                        for row, expected in ((count + 2, total), (count + 3, reference)):
+                            self.assertEqual(sheet.findtext(f".//s:c[@r='M{row}']/s:v", namespaces=ns), expected)
+                        self.assertEqual(sheet.find("s:autoFilter", ns).get("ref"), f"A1:O{count + 1}")
+                        strings = workbook.read("xl/sharedStrings.xml").decode()
+                        self.assertEqual("2 组同号记录" in strings, count == 8)
+                        self.assertEqual("仅排除一致副本" in strings, count == 2)
+
+    @isolated_on_macos
     def test_failure_shortcut_uses_all_pages_and_does_not_leak_across_sources(self):
         _, window, wait = self._open_window()
         with tempfile.TemporaryDirectory() as folder:

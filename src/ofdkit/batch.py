@@ -304,9 +304,9 @@ def _duplicate_signature(row: dict[str, Any]) -> tuple[Any, ...] | None:
 
 
 def _summarize(
-    results: Sequence[InvoiceFile | dict[str, Any]], *, exclude_duplicates: bool
+    results: Sequence[InvoiceFile | dict[str, Any]], *, exclude_duplicates: bool, for_report: bool = False
 ) -> tuple[dict[str, Any], dict[int, _DuplicateAction]]:
-    """Return the summary and the decisions for individual worksheet rows."""
+    """Human reports also check duplicate groups when every row is included by default."""
     rows = [result if isinstance(result, dict) else invoice_row(result) for result in results]
     invoice_indexes = [index for index, row in enumerate(rows) if not row["error"]]
     invoices = [rows[index] for index in invoice_indexes]
@@ -319,7 +319,7 @@ def _summarize(
     repeated = sum(len(group) - 1 for group in groups.values())
     actions: dict[int, _DuplicateAction] = {}
     review_count = 0
-    if exclude_duplicates:
+    if exclude_duplicates or for_report:
         for group in groups.values():
             if len(group) < 2:
                 continue
@@ -332,8 +332,8 @@ def _summarize(
                 actions[first] = "included"
                 actions.update(dict.fromkeys(others, "excluded"))
         excluded = {index for index, action in actions.items() if action == "excluded"}
-        selected = [rows[index] for index in invoice_indexes if index not in excluded]
-        unique = selected
+        unique = [rows[index] for index in invoice_indexes if index not in excluded]
+        selected = unique if exclude_duplicates else invoices
     else:
         excluded = set()
         selected = invoices
@@ -367,7 +367,14 @@ def _summarize(
     }
     if exclude_duplicates:
         totals.update(duplicates_excluded=len(excluded), duplicate_review_groups=review_count)
+    elif for_report:
+        totals["duplicate_review_groups"] = review_count
     return totals, actions
+
+
+def report_totals(results: Sequence[InvoiceFile], *, exclude_duplicates: bool = False) -> dict[str, Any]:
+    """Totals for display; unlike the default machine summary, compare each duplicate group."""
+    return _summarize(results, exclude_duplicates=exclude_duplicates, for_report=True)[0]
 
 
 def _read_path(path: Path, limit: int | None = None, guard: PathGuard | None = None) -> list[InvoiceFile]:

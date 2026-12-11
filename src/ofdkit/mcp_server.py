@@ -193,10 +193,13 @@ def create_server(root: str | Path | None = None) -> MCPServer:
         """Summarise every invoice in a folder of .ofd files, including ZIP archives of them.
 
         Returns one row per file (number, date, buyer, seller, amounts, item names, or the
-        reason it could not be read), duplicate invoices flagged, and totals with and
-        without duplicates. Totals add only amounts that are numbers; summary.not_summed
+        reason it could not be read), matching invoice identifiers flagged, and amount totals.
+        Totals add only amounts that are numbers; summary.not_summed
         counts, per amount, the invoices where it is missing or not a number (such rows
         keep the value as found and say so in warnings). Mention these to the user.
+
+        With default options, summary.total_amount_sum_without_duplicates takes the first row per
+        invoice identity for compatibility; it does not confirm that same-number files agree.
 
         Args:
             folder: Absolute path to a folder.

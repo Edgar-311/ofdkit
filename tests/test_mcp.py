@@ -148,6 +148,22 @@ class InProcessTest(_Files):
         self.assertEqual(listing["summary"]["without_invoice_data"], 1)
         self.assertFalse(listing["truncated"])
 
+    def test_conflicting_numbers_keep_legacy_machine_summary(self):
+        from .test_batch import invoice_ofd
+
+        folder = self.root / "合成冲突"
+        folder.mkdir()
+        for name, value in (("a.ofd", "53.00"), ("b.ofd", "79.50")):
+            (folder / name).write_bytes(invoice_ofd("0001", value))
+        listing = self.call("list_ofd_invoices", {"folder": str(folder)}).structured_content
+        self.assertEqual([row["total_amount"] for row in listing["rows"]], ["53.00", "79.50"])
+        self.assertEqual(listing["summary"]["total_amount_sum"], "132.50")
+        self.assertEqual(listing["summary"]["total_amount_sum_without_duplicates"], "53.00")
+        self.assertNotIn("duplicate_review_groups", listing["summary"])
+        checked = self.call("list_ofd_invoices", {"folder": str(folder), "exclude_duplicates": True}).structured_content
+        self.assertEqual(checked["summary"]["duplicate_review_groups"], 1)
+        self.assertEqual(checked["summary"]["total_amount_sum"], "132.50")
+
     def test_folder_listing_reads_zip_archives_and_stops_at_the_limit(self):
         from unittest import mock
 

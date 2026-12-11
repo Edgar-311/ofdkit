@@ -23,6 +23,7 @@ from xml.sax.saxutils import escape
 
 from .batch import InvoiceFile, _summarize, item_names, problems
 from .invoice import Invoice, LineItem, parse_amount
+from .report import duplicate_review_notice
 
 #: Kinds of cell. ``text`` keeps digits as typed; ``money`` and ``number`` are numeric.
 TEXT, INTEGER, MONEY, NUMBER, DATE = "text", "integer", "money", "number", "date"
@@ -97,7 +98,7 @@ def _invoice_sheet(results: Sequence[InvoiceFile], exclude_duplicates: bool = Fa
     header = ["序号", *(name for name, _, _ in _INVOICE_COLUMNS), "提醒", "文件"]
     kinds = [INTEGER, *(kind for _, _, kind in _INVOICE_COLUMNS), TEXT, TEXT]
     rows: list[tuple[list[_Cell], str | None]] = []
-    totals, actions = _summarize(results, exclude_duplicates=exclude_duplicates)
+    totals, actions = _summarize(results, exclude_duplicates=exclude_duplicates, for_report=True)
     action_notes = {
         "included": "重复组中计入合计的文件",
         "excluded": "重复文件，未计入合计",
@@ -115,7 +116,7 @@ def _invoice_sheet(results: Sequence[InvoiceFile], exclude_duplicates: bool = Fa
             fill = "attention"
         else:
             fill = "duplicate" if result.duplicate or action else None
-        if action is not None:
+        if action == "review" or (exclude_duplicates and action is not None):
             found.append(action_notes[action])
         cells += [_Cell("；".join(found)), _Cell(result.file)]
         rows.append((cells, fill))
@@ -139,8 +140,11 @@ def _invoice_sheet(results: Sequence[InvoiceFile], exclude_duplicates: bool = Fa
             rows.append((cells, None))
         elif not exclude_duplicates and totals["duplicates"]:
             cells = [_Cell(None) for _ in header]
-            cells[0] = _Cell("合计（重复的发票只算一次）", bold=True)
-            cells[money["价税合计"]] = _Cell(totals["total_amount_sum_without_duplicates"], MONEY, bold=True)
+            if totals["duplicate_review_groups"]:
+                cells[0] = _Cell(duplicate_review_notice(totals["duplicate_review_groups"]), bold=True)
+            else:
+                cells[0] = _Cell("全表参考合计（仅排除一致副本）", bold=True)
+                cells[money["价税合计"]] = _Cell(totals["total_amount_sum_without_duplicates"], MONEY, bold=True)
             rows.append((cells, None))
         left_out = [
             f"{label} {counts['invalid'] + counts['missing']} 张"

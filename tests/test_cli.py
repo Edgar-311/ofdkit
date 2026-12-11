@@ -136,7 +136,8 @@ class CliTest(unittest.TestCase):
         self.assertIn("共 4 个文件：3 张发票，1 个不是发票。", err)
         self.assertIn("价税合计 25.50 元", err)
         self.assertNotIn("税额 0.00", err, "sums of fields no invoice has are left out")
-        self.assertIn("重复的只算一次的话，价税合计 15.50 元", err)
+        self.assertIn("1 组同号记录信息不一致或金额不完整，需人工核对", err)
+        self.assertNotIn("15.50 元", err)  # Only total_amount is present.
 
         _, _, err = run("batch", str(folder), "-r", "-o", str(target))
         self.assertIn("4 张发票", err)
@@ -255,7 +256,7 @@ class ShowTest(unittest.TestCase):
         self.assertIn("读不出来", lines[3])
         self.assertIn("共 3 个文件：2 张发票，1 个读不出来。", out)
         self.assertIn("价税合计 212.00 元（金额 200.00，税额 12.00）。", out)
-        self.assertIn("重复的只算一次的话，价税合计 106.00 元", out)
+        self.assertIn("一致副本只算一次，价税合计 106.00 元", out)
         self.assertIn(f"ofdkit batch {self.root} -o 发票汇总.xlsx", out)
 
     def test_buyer_check(self):

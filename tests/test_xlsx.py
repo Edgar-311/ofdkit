@@ -90,7 +90,9 @@ class WorkbookXmlTest(unittest.TestCase):
 
     def test_problems_and_files(self):
         _, cells = self.cells(1)
-        self.assertEqual(cells["N2"][0], "发票号码重复")
+        self.assertIn("发票号码重复", cells["N2"][0])
+        self.assertIn("需核对", cells["N2"][0])
+        self.assertIn("需核对", cells["N3"][0])
         self.assertEqual(cells["N4"][0], "不是发票（没有发票数据）")
         self.assertTrue(cells["N5"][0].startswith("读不出来"))
         self.assertEqual(cells["O5"][0], "d.ofd")
@@ -119,10 +121,23 @@ class WorkbookXmlTest(unittest.TestCase):
         self.assertEqual(cells["A6"][0], "合计")
         self.assertEqual(cells["M6"][1:3], (None, "SUBTOTAL(109,M2:M5)"))
         self.assertEqual(cells["M6"][0], "212.00")
-        self.assertEqual(cells["A7"][0], "合计（重复的发票只算一次）")
-        self.assertEqual(cells["M7"][0], "106.00")
+        self.assertIn("1 组同号记录", cells["A7"][0])
+        self.assertEqual(cells["M7"][:3], (None, None, None))
         self.assertEqual(root.find("m:autoFilter", NS).get("ref"), "A1:O5", "the filter leaves the totals out")
         self.assertEqual(root.find(".//m:pane", NS).get("state"), "frozen")
+
+    def test_confirmed_negative_and_zero_copies_keep_signs_and_reference(self):
+        def row(name, number, amount):
+            return InvoiceFile(name, invoice=Invoice(invoice_number=number, amount_without_tax=amount,
+                                                     tax_amount="0", total_amount=amount), duplicate=True)
+        copies = [row("a", "0001", "-3.25"), row("b", "0001", "-3.250"),
+                  row("c", "0002", "0.00"), row("d", "0002", "0")]
+        self.load_workbook(copies)
+        _, cells = self.cells(1)
+        self.assertEqual(cells["M6"][:3], ("-6.500", None, "SUBTOTAL(109,M2:M5)"))
+        self.assertEqual(cells["M7"][:3], ("-3.25", None, None))
+        self.assertIn("仅排除一致副本", cells["A7"][0])
+        self.assertTrue(all(cells[f"N{n}"][0] == "发票号码重复" for n in range(2, 6)))
 
     def test_opt_in_totals_keep_rows_and_identify_their_treatment(self):
         original, conflict, *_ = results()
