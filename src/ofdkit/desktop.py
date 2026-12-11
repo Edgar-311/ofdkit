@@ -18,6 +18,7 @@ from .desktop_data import (
     TextHit,
     find_preview,
     read_preview,
+    review_one_file,
     sample_preview,
     save_batch,
     save_text,
@@ -71,6 +72,8 @@ class _Window:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.preview: Preview | None = None
+        # A failed attempt to open another file must not leave the old export action live.
+        self._invoice_source: Path | None = None
         self.page_index = 0
         self.recent_files: list[Path] = []
         self.hits: list[TextHit] = []
@@ -141,7 +144,11 @@ class _Window:
         ttk.Label(controls, text="如 1,3-5，留空为全文").pack(side="left", padx=(5, 0))
 
         self.document_name = tk.StringVar(value="尚未打开文件")
-        ttk.Label(tab, textvariable=self.document_name, wraplength=710).pack(anchor="w", pady=(0, 6))
+        current = ttk.Frame(tab)
+        current.pack(fill="x", pady=(0, 6))
+        self.export_current = ttk.Button(current, text="导出发票数据…", command=self._export_current_invoice)
+        self.export_current.pack(side="right")
+        ttk.Label(current, textvariable=self.document_name, wraplength=560).pack(side="left", fill="x", expand=True)
 
         find = ttk.Frame(tab)
         find.pack(fill="x", pady=(0, 6))
@@ -307,6 +314,8 @@ class _Window:
     def open_path(self, source: Path) -> None:
         if self.busy:
             return
+        if source.suffix.lower() == ".ofd":
+            self._invoice_source = None
         if source.is_dir() or (source.is_file() and source.suffix.lower() == ".zip"):
             self.tabs.select(self.batch_tab)
             self._set_batch_source(source)
@@ -315,6 +324,7 @@ class _Window:
             self._start("正在提取文字…", lambda: read_preview(source), self._preview_ready)
         else:
             self.status.set("找不到可打开的 OFD、ZIP 或文件夹，请重新选择。")
+            self._sync_controls()
 
     def _choose_document(self) -> None:
         if self.busy:
@@ -327,6 +337,9 @@ class _Window:
             self.open_path(Path(name))
 
     def _choose_sample(self) -> None:
+        if self.busy:
+            return
+        self._invoice_source = None
         self._start("正在打开内置样例…", sample_preview, self._preview_ready)
 
     def _choose_diagnostic_destination(self) -> None:
@@ -349,6 +362,10 @@ class _Window:
         self._start("正在生成诊断…", save, self._saved)
 
     def _open_search_page(self, source: Path, page: int) -> None:
+        if self.busy:
+            return
+        self._invoice_source = None
+
         def show(preview: Preview) -> None:
             self.tabs.select(self.reader_tab)
             self._preview_ready(preview, page=page)
@@ -359,6 +376,7 @@ class _Window:
 
     def _preview_ready(self, preview: Preview, *, page: int = 1) -> None:
         self.preview = preview
+        self._invoice_source = preview.source
         self.page_index = page - 1 if 1 <= page <= len(preview.pages) else 0
         self.export_pages.set("")
         self.search_query.set("")
@@ -369,6 +387,28 @@ class _Window:
         self._render_page()
         notice = f"，发现 {preview.warning_count} 处读取提示" if preview.warning_count else ""
         self.status.set(f"已读取 {len(preview.pages)} 页{notice}。")
+
+    def _export_current_invoice(self) -> None:
+        source = self._invoice_source
+        if self.busy or source is None:
+            return
+
+        def ready(batch: Batch) -> None:
+            row = batch.rows[0]
+            if batch.read_failures:
+                self.status.set("当前文件读取失败，未导出。")
+                messagebox.showerror("读取失败", "\n".join(row.messages), parent=self.root)
+            elif row.result.invoice is None:
+                notice = "未提取到发票数据，未导出表格。需要本文件的文字，可点“保存文字…”。"
+                self.status.set(notice)
+                messagebox.showinfo("没有发票数据", notice, parent=self.root)
+            else:
+                started = self._save_report_as(batch, None, title=f"导出 {source.name} 的发票数据",
+                                               filename=f"{source.stem[:64]}-发票数据")
+                if not started:
+                    self.status.set("已取消保存，未导出。")
+
+        self._start("正在读取当前文件的发票数据…", lambda: review_one_file(source), ready)
 
     def _remember(self, path: Path) -> None:
         self.recent_files = [path, *(item for item in self.recent_files if item != path)][:_RECENT_LIMIT]
@@ -674,12 +714,17 @@ class _Window:
         filename = "筛选结果" if filtered else "发票汇总"
         if self._options_before_sample is not None:
             filename = "样例" + filename
+        self._save_report_as(batch, rows, title="导出筛选结果" if filtered else "导出全部记录", filename=filename)
+
+    def _save_report_as(self, batch: Batch, rows: tuple[BatchRow, ...] | None, *, title: str, filename: str) -> bool:
         name = filedialog.asksaveasfilename(
-            parent=self.root, title="导出筛选结果" if filtered else "导出全部记录", defaultextension=".xlsx",
+            parent=self.root, title=title, defaultextension=".xlsx",
             initialfile=filename, filetypes=[("Excel 工作簿", "*.xlsx"), ("CSV 文件", "*.csv")],
         )
         if name:
             self._start("正在导出…", lambda: save_batch(batch, Path(name), rows), self._saved)
+            return True
+        return False
 
     def _saved(self, path: Path) -> None:
         self.status.set(f"已保存到 {path}")
@@ -724,7 +769,7 @@ class _Window:
         reader = active and bool(pages)
         batch = active and self.batch is not None
         states = (
-            (self.diagnostic_button, active),
+            (self.diagnostic_button, active), (self.export_current, active and self._invoice_source is not None),
             (self.open_file, active), (self.open_sample, active), (self.recent_button, active and bool(self.recent_files)),
             (self.previous_page, reader and self.page_index > 0),
             (self.next_page, reader and self.page_index + 1 < len(pages)),

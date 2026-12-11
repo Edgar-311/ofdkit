@@ -173,6 +173,17 @@ def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bo
         hint = "可以勾选“包含子文件夹”后重新检查。" if not recursive else ""
         raise ValueError(f"这个文件夹里没有找到 OFD 文件。{hint}")
 
+    return _review_files(files, source if source.is_dir() else source.parent, buyer, exclude_duplicates)
+
+
+def review_one_file(source: Path) -> Batch:
+    """Review exactly the reader's OFD; never discover files or expand its directory."""
+    if source.suffix.lower() != ".ofd":
+        raise ValueError("请选择一个 OFD 文件。")
+    return _review_files([source], source.parent, "", False)
+
+
+def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplicates: bool) -> Batch:
     results = read_invoice_files(files)
     if buyer:
         check_buyer(results, [buyer])
@@ -183,7 +194,6 @@ def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bo
         extra = [finding_text(item) for item in reviewed.findings if item.code in _REVIEW_WARNING_CODES]
         if result.invoice is not None and extra:
             result.invoice = replace(result.invoice, warnings=[*result.invoice.warnings, *extra])
-    directory = source if source.is_dir() else source.parent
     rows = tuple(_batch_row(result, directory) for result in results)
     totals = summary(results, exclude_duplicates=exclude_duplicates)
     return Batch(files, results, exclude_duplicates, summary_text(totals), rows, totals["errors"])
