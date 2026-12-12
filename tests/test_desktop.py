@@ -89,6 +89,51 @@ def invoice_sheet_values(path):
 
 
 class DesktopTest(unittest.TestCase):
+
+    def test_failure_scope_restoration_uses_current_tcl_filter_values(self):
+        tk = desktop.tk
+        root = tk.Tcl()
+        window = desktop._Window.__new__(desktop._Window)
+        window.root = root
+        window.busy = False
+        window._before_failure_filter = None
+        window._filter_timer = None
+        window.copy_source = unittest.mock.Mock()
+        window._render_batch_page = unittest.mock.Mock()
+        window.sort_column, window.sort_reverse = None, False
+        original = ("无提醒", "2026-01", "甲")
+        window.filter_status, window.filter_month, window.filter_query = (
+            tk.StringVar(root, value=value) for value in original
+        )
+        for var in (window.filter_status, window.filter_month, window.filter_query):
+            var.trace_add("write", window._schedule_filter)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "甲.ofd").write_bytes(dated_document("001", "2026-01-02"))
+            (folder / "乙.ofd").write_bytes(dated_document("002", "2026-02-02"))
+            broken = folder / "坏.ofd"
+            broken.write_bytes(b"")
+            window.batch = desktop_data.scan_batch(folder, False, "", False)
+            window._show_read_failures()
+            self.assertEqual([r.label for r in window.filtered_rows], ["读取失败"])
+            broken.unlink()
+            window.batch = desktop_data.scan_batch(folder, False, "", False)
+            self.assertEqual(window.batch.read_failures, 0)
+            window._show_read_failures()
+            self.assertEqual(window._filter_values(), original)
+            self.assertEqual([r.number for r in window.filtered_rows], ["001"])
+
+            broken.write_bytes(b"")
+            window.batch = desktop_data.scan_batch(folder, False, "", False)
+            window._show_read_failures()
+            window.filter_query.set("手动改选")
+            window._apply_filter()
+            self.assertIsNone(window._before_failure_filter)
+            window._show_read_failures()
+            self.assertEqual(window._before_failure_filter, ("读取失败", desktop.ALL_MONTHS, "手动改选"))
+            window._reset_filters()
+            window._apply_filter()
+            self.assertIsNone(window._before_failure_filter)
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -1801,6 +1846,14 @@ class WindowTest(unittest.TestCase):
             window.only_read_failures.invoke()
             self.assertEqual(window.filter_month.get(), "全部月份")
             self.assertEqual([r.label for r in window.filtered_rows], ["读取失败"])
+            self.assertEqual(window.only_read_failures.cget("text"), "返回原筛选")
+            window.only_read_failures.invoke()
+            self.assertEqual(window._filter_values(), ("无提醒", "2026-01", "2026-01"))
+            self.assertEqual(save()[1], "212.00")
+            window.only_read_failures.invoke()
+            window.filter_query.set("自定义")
+            window._apply_filter()
+            self.assertEqual(window.only_read_failures.cget("text"), "只看读取失败")
             window.clear_filters.invoke()
             window.filter_month.set("缺失或无效")
             self.assertEqual(save()[1], "14.00")
@@ -2172,7 +2225,10 @@ class WindowTest(unittest.TestCase):
             window.check_batch.invoke()
             wait(window)
             self.assertIn("整批 2 条，读取失败 1 条", window.status.get())
+            window.filter_query.set("其余")
+            window._apply_filter()
             window.only_read_failures.invoke()
+            self.assertEqual(window.only_read_failures.cget("text"), "返回原筛选")
             self.assertEqual(len(window.filtered_rows), 1)
             window.batch_table.selection_set("0")
             root.update()
@@ -2190,8 +2246,13 @@ class WindowTest(unittest.TestCase):
             archive.write_bytes(complete)
             window.check_batch.invoke()
             wait(window)
-            self.assertTrue(window.only_read_failures.instate(["disabled"]))
             self.assertIn("整批 2 条，读取失败 0 条", window.status.get())
+            self.assertEqual(window.only_read_failures.cget("text"), "返回原筛选")
+            self.assertFalse(window.only_read_failures.instate(["disabled"]))
+            window.only_read_failures.invoke()
+            self.assertEqual(window.filter_query.get(), "其余")
+            self.assertEqual([row.number for row in window.filtered_rows], ["001"])
+            self.assertTrue(window.only_read_failures.instate(["disabled"]))
             window.clear_filters.invoke()
             window._apply_filter()
             self.assertEqual({r.number for r in window.filtered_rows}, {"001", "002"})
