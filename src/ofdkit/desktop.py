@@ -228,6 +228,7 @@ class _Window:
         self.export_all = self._button(actions, "导出全部…", self._choose_batch_destination)
         self.export_filtered = self._button(actions, "导出筛选结果…", lambda: self._choose_batch_destination(filtered=True))
         self.show_summary = self._button(actions, "查看整批合计", self._show_batch_summary)
+        self.copy_source = self._button(actions, "复制来源路径", self._copy_batch_source)
 
         filters = ttk.Frame(tab)
         filters.pack(fill="x", pady=(0, 5))
@@ -659,6 +660,7 @@ class _Window:
         self.filter_query.set("")
 
     def _schedule_filter(self, *_: str) -> None:
+        self.copy_source.state(["disabled"])  # The current row may disappear before the filter runs.
         if self._filter_timer is not None:
             self.root.after_cancel(self._filter_timer)
         self._filter_timer = self.root.after(120, self._apply_filter)
@@ -713,6 +715,22 @@ class _Window:
     def _selected_batch_row(self) -> BatchRow | None:
         selected = self.batch_table.selection()
         return self.filtered_rows[int(selected[0])] if self.batch is not None and selected else None
+
+    def _copy_batch_source(self) -> None:
+        if self.busy or self._filter_timer is not None:
+            return
+        row = self._selected_batch_row()
+        if row is None or row.source_path is None:
+            return
+        path = row.source_path
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(str(path))
+        except (tk.TclError, UnicodeError):
+            self.status.set("未能复制来源路径，请稍后重试。")
+            return
+        kind = "外层 ZIP 路径" if path.suffix.lower() == ".zip" else "OFD 文件路径"
+        self.status.set(f"已复制扫描时的 {kind}。文件可能已移动或更换。")
 
     def _open_selected_row(self) -> None:
         row = self._selected_batch_row()
@@ -874,6 +892,7 @@ class _Window:
         snapshot = self.preview is not None and self.preview.batch_label is not None
         states = (
             (self.open_selected, batch and row is not None and row.local_source is not None),
+            (self.copy_source, batch and self._filter_timer is None and row is not None and row.source_path is not None),
             (self.diagnostic_button, active and not snapshot), (self.export_current, active and self._invoice_source is not None),
             (self.open_file, active), (self.open_sample, active), (self.recent_button, active and bool(self.recent_files)),
             (self.previous_page, reader and self.page_index > 0),
