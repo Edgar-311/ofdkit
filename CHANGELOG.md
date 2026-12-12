@@ -5,6 +5,16 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-12
+
+### Fixed
+
+- Switching to another folder or ZIP in desktop batch review clears the
+  previous status and keyword filters. A new batch no longer opens or
+  exports a subset based on an earlier search. Rechecking the same source
+  keeps the current filters. Buyer, recursion and duplicate settings are
+  unchanged.
+
 ## [0.9.7] - 2026-12-12
 
 ### Fixed
@@ -302,7 +312,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.7...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.8...HEAD
+[0.9.8]: https://github.com/Edgar-311/ofdkit/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/Edgar-311/ofdkit/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/Edgar-311/ofdkit/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/Edgar-311/ofdkit/compare/v0.9.4...v0.9.5

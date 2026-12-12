@@ -93,6 +93,7 @@ class _Window:
         self.source_is_folder = False
         # Keep real-file checks separate from the repeatable practice exercise.
         self._options_before_sample: tuple[str, bool] | None = None
+        self._scope_notice = ""
         self.sort_column: BatchColumn | None = None
         self.sort_reverse = False
         self.filtered_rows: list[BatchRow] = []
@@ -319,11 +320,13 @@ class _Window:
             widget.focus_set()
         return "break"
 
+    def _batch_filtered(self) -> bool:
+        return self.filter_status.get() != FILTER_CHOICES[0] or bool(self.filter_query.get().strip())
+
     def _shortcut_save(self, _event: tk.Event) -> str:
         tab = self.tabs.select()
         if tab == str(self.batch_tab):
-            filtered = self.filter_status.get() != FILTER_CHOICES[0] or bool(self.filter_query.get().strip())
-            self._choose_batch_destination(filtered=filtered)
+            self._choose_batch_destination(filtered=self._batch_filtered())
         elif tab == str(self.reader_tab):
             self._choose_text_destination()
         return "break"
@@ -586,9 +589,13 @@ class _Window:
         self.source_is_folder = False
         self.buyer.set("")
         self.exclude_duplicates.set(False)
-        self._reset_filters()
+        self._reset_source_filters()
         self.batch_source.set("内置练习：3 份虚构文件，含 1 份一致副本")
         self._start_scan()
+
+    def _reset_source_filters(self) -> None:
+        self._scope_notice = "已清除上批筛选。" if self._batch_filtered() else ""
+        self._reset_filters()
 
     def _set_batch_source(self, name: Path) -> None:
         if self._options_before_sample is not None:
@@ -596,14 +603,20 @@ class _Window:
             self._options_before_sample = None
             self.buyer.set(buyer)
             self.exclude_duplicates.set(exclude)
-            self._reset_filters()
-        elif name != self.source and self.filter_status.get() == "读取失败":
-            self._reset_filters()
+            self._reset_source_filters()
+        elif self.source is not None and name != self.source and (self._batch_filtered() or self.filter_query.get()):
+            # Re-selecting the same source via another path is still a recheck.
+            try:
+                same = name.samefile(self.source)
+            except OSError:
+                same = False
+            if not same:
+                self._reset_source_filters()
         self.source = name
         self.source_is_folder = name.is_dir()
         self.batch_source.set(str(name))
         self._clear_batch()
-        self.status.set("可以检查文件，或先选择核对选项。")
+        self.status.set(self._scope_notice + "可以检查文件，或先选择核对选项。")
 
     def _clear_batch(self, *_: str) -> None:
         self._scan_notice = self._shown_notice = None
@@ -643,10 +656,11 @@ class _Window:
     def _batch_ready(self, batch: Batch) -> None:
         self.batch = batch
         self._apply_filter()
+        notice, self._scope_notice = self._scope_notice, ""
         if self._options_before_sample is not None:
-            self.status.set(f"样例检查完成。{batch.count_text}。点击“导出全部…”即可保存样例 Excel。")
+            self.status.set(f"样例检查完成。{batch.count_text}。{notice}点击“导出全部…”即可保存样例 Excel。")
         else:
-            self.status.set(f"检查完成。{batch.count_text}。可筛选、查看合计或导出。")
+            self.status.set(f"检查完成。{batch.count_text}。{notice}可筛选、查看合计或导出。")
 
     def _show_read_failures(self) -> None:
         if self.busy or self.batch is None or not self.batch.read_failures:
