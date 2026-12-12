@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-12
+
+### Fixed
+
+- Desktop, Excel and terminal totals no longer treat matching invoice totals
+  as proof of a copy when the line allocations differ. Groups with differing
+  or incomplete lines stay in the totals for review, even after filtering.
+  Machine summaries and CSV output are unchanged.
+
 ## [0.9.6] - 2026-12-12
 
 ### Added
@@ -293,7 +302,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.6...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.7...HEAD
+[0.9.7]: https://github.com/Edgar-311/ofdkit/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/Edgar-311/ofdkit/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/Edgar-311/ofdkit/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/Edgar-311/ofdkit/compare/v0.9.3...v0.9.4

@@ -60,6 +60,14 @@ def progress_zip(path):
         archive.writestr("0999.ofd", b"synthetic unreadable")
 
 
+def allocation_zip(path):
+    from .test_batch import allocated_document
+
+    a = allocated_document()
+    b = allocated_document("70.00", "4.20", "30.00", "1.80")
+    path.write_bytes(zip_parts({"保留甲.ofd": a, "保留乙.ofd": a, "另册.ofd": b}))
+
+
 def invoice_sheet_values(path):
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     with zipfile.ZipFile(path) as book:
@@ -168,6 +176,36 @@ class DesktopTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "没有可以导出"):
                 desktop_data.save_batch(batch, self.root / "空.xlsx", [])
             self.assertFalse((self.root / "空.xlsx").exists())
+
+    def test_line_conflict_workbook_keeps_only_selected_data_and_no_reference(self):
+        import hashlib
+        try:
+            import openpyxl
+        except ImportError:
+            self.skipTest("openpyxl is not installed")
+
+        source = self.root / "合成.zip"
+        allocation_zip(source)
+        before = hashlib.sha256(source.read_bytes()).digest()
+        for strict in (False, True):
+            batch = desktop_data.scan_batch(source, False, "", strict)
+            selected = desktop_data.select_batch_rows(batch.rows, query="保留", sort="file", reverse=True)
+            for scope, count in ((None, 3), (selected, 2), (selected[:1], 1)):
+                with self.subTest(strict=strict, count=count):
+                    output = desktop_data.save_batch(batch, self.root / "交接.xlsx", scope)
+                    with contextlib.closing(openpyxl.load_workbook(output, read_only=True, data_only=True)) as book:
+                        rows, lines = list(book["发票"].values), list(book["明细"].values)[1:]
+                    self.assertEqual(rows[-2][10:13], (100 * count, 6 * count, 106 * count))
+                    self.assertIsNone(rows[-1][12])
+                    self.assertIn("核对", str(rows[-1]))
+                    self.assertTrue(all("需核对" in r[13] for r in rows[1:-2]))
+                    self.assertNotIn("仅排除一致副本", str(rows))
+                    self.assertEqual(len(lines), 2 * count)
+                    if scope is not None:
+                        self.assertNotIn("另册", str(rows))
+                        self.assertTrue(all("另有同号记录未导出" in r[13] for r in rows[1:-2]))
+                        self.assertEqual([(r[9], r[11]) for r in lines], [(60, 3.6), (40, 2.4)] * count)
+        self.assertEqual(hashlib.sha256(source.read_bytes()).digest(), before)
 
     def test_scan_progress_counts_completed_rows_across_paths_and_zip_members(self):
         archive = self.root / "批量.zip"
@@ -1021,6 +1059,33 @@ class WindowTest(unittest.TestCase):
                 self.assertEqual(dialog.call_args.kwargs["title"], "保存 OFD 文字")
             wait(window)
             self.assertEqual(output.read_text(encoding="utf-8"), "当前文件文字")
+
+    @isolated_on_macos
+    def test_line_conflict_survives_native_filter_and_both_export_modes(self):
+        _, window, wait = self._open_window()
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "合成.zip"
+            allocation_zip(archive)
+            window.open_path(archive)
+            for strict in (False, True):
+                window.exclude_duplicates.set(strict)
+                window.check_batch.invoke()
+                wait(window)
+                self.assertIn("价税合计 318.00 元", window.batch.review)
+                self.assertIn("人工核对", window.batch.review)
+                window.filter_query.set("保留")
+                window._apply_filter()
+                self.assertEqual(len(window.filtered_rows), 2)
+                for button, total in ((window.export_filtered, "212.00"), (window.export_all, "318.00")):
+                    output = Path(directory) / "交接.xlsx"
+                    with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)):
+                        button.invoke()
+                    wait(window)
+                    rows = invoice_sheet_values(output)
+                    self.assertEqual(rows[-2][12], total)
+                    self.assertIn("核对", str(rows[-1]))
+                    self.assertIsNone(rows[-1][12])
+                    self.assertEqual("另册" in str(rows), button == window.export_all)
 
     @isolated_on_macos
     def test_filtered_export_cannot_reclassify_a_partial_conflicting_group(self):

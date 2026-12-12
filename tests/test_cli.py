@@ -177,6 +177,23 @@ class CliTest(unittest.TestCase):
         self.assertIn("价税合计 106.00 元", err)
         self.assertIn("有 1 条重复记录未计入合计", err)
 
+    def test_batch_line_conflict_changes_human_totals_not_csv_rows(self):
+        from .test_batch import allocated_document
+        from ofdkit.batch import COLUMNS
+
+        paths = [self.write("a.ofd", allocated_document()),
+                 self.write("b.ofd", allocated_document("70", "4.20", "30", "1.80"))]
+        default = run("batch", *paths)
+        strict = run("batch", *paths, "--exclude-duplicates")
+        self.assertEqual(default[:2], strict[:2])
+        rows = csv.DictReader(io.StringIO(strict[1]))
+        self.assertEqual(rows.fieldnames, COLUMNS)
+        self.assertEqual([row["total_amount"] for row in rows], ["106.00", "106.00"])
+        for text in (default[2], strict[2], run("show", *paths)[1]):
+            self.assertIn("价税合计 212.00 元", text)
+            self.assertIn("人工核对", text)
+            self.assertNotIn("一致副本只算一次", text)
+
     def test_batch_lists_unreadable_files(self):
         broken = self.write("broken.ofd", b"not an ofd file")
         code, _, err = run("batch", broken, "-o", str(self.root / "out.csv"))

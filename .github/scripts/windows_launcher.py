@@ -89,8 +89,20 @@ def main() -> int:
                         return 2
                 # Exercise the default conflict report inside the frozen exe, using only synthetic fields.
                 original = batch.results[0]
-                if original.invoice is None:
+                if original.invoice is None or not original.invoice.items:
                     return 2
+                # Equal invoice totals do not confirm copies with different line allocations.
+                item = original.invoice.items[0]
+                def split(amount, tax, rest, rest_tax):
+                    lines = [replace(item, amount=amount, tax_amount=tax),
+                             replace(item, amount=rest, tax_amount=rest_tax)]
+                    return replace(original, invoice=replace(original.invoice, items=lines))
+
+                write_invoices_xlsx([split("60", "3.6", "40", "2.4"), split("70", "4.2", "30", "1.8")],
+                                    report, exclude_duplicates=True)
+                with ZipFile(report) as workbook:
+                    if "1 组同号文件需核对" not in workbook.read("xl/sharedStrings.xml").decode("utf-8"):
+                        return 2
                 partial = InvoiceFile("incomplete.ofd", invoice=replace(original.invoice, total_amount=None))
                 write_invoices_xlsx([original, partial], report)
                 with ZipFile(report) as workbook:

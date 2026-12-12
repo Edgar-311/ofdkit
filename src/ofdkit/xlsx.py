@@ -60,7 +60,7 @@ def write_invoices_xlsx(
     """Write an Excel workbook, optionally omitting repeat copies from the totals.
 
     All files and line items stay in the workbook. When ``exclude_duplicates`` is set,
-    totals are fixed for the whole report according to :func:`ofdkit.batch.summary`.
+    totals are fixed for the whole report according to :func:`ofdkit.batch.report_totals`.
     """
     _write_invoices_xlsx(results, target, exclude_duplicates=exclude_duplicates)
 

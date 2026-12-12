@@ -8,6 +8,7 @@ after the archive and its path inside it (``下载.zip/发票1.ofd``).
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -21,7 +22,7 @@ from ._sources import (
     ArchiveMember, has_ofd_members, iter_document_inputs, open_document_source,
 )
 from .errors import OFDError
-from .invoice import AMOUNT_FIELDS, NOT_A_NUMBER, Invoice, parse_amount
+from .invoice import AMOUNT_FIELDS, NOT_A_NUMBER, Invoice, LineItem, parse_amount
 
 COLUMNS = [
     "file",
@@ -301,6 +302,8 @@ def summary(
 
     ``not_summed`` counts missing and non-numeric amounts separately for each sum.
     The results themselves and all file counts are unchanged by this option.
+    This machine summary compares flat columns only. Use :func:`report_totals`
+    on the original results to include per-line comparisons as in Excel.
     """
     return _summarize(results, exclude_duplicates=exclude_duplicates)[0]
 
@@ -311,15 +314,43 @@ _DuplicateAction = Literal["included", "excluded", "review"]
 _DUPLICATE_FIELDS = ("invoice_type", "issue_date", "items", "item_names")
 
 
-def _duplicate_signature(row: dict[str, Any]) -> tuple[Any, ...] | None:
+def _review_text(value: str | None) -> str:
+    return "".join(unicodedata.normalize("NFKC", value or "").casefold().split())
+
+
+def _line_values(item: LineItem) -> tuple[str, Decimal | None, Decimal | None]:
+    """Same ordered line comparison in review findings and human totals."""
+    return _review_text(item.name), parse_amount(item.amount), parse_amount(item.tax_amount)
+
+
+def _tax_label(item: LineItem) -> tuple[str, str] | None:
+    """Only compare explicit labels literally. Neither a blank nor a label means numeric zero."""
+    tax, rate = (item.tax_amount or "").strip(), (item.tax_rate or "").strip()
+    labels = ("免税", "不征税")
+    if (tax in labels and rate in ("", tax)) or (rate in labels and tax in ("", "***")):
+        return tax, rate
+    return None
+
+
+def _duplicate_signature(row: dict[str, Any], invoice: Invoice | None = None) -> tuple[Any, ...] | None:
     amounts = tuple(parse_amount(str(row[column])) for column in AMOUNT_FIELDS)
     if None in amounts:
         return None
+    # No lines on either copy: retain the invoice-level comparison. A line
+    # that exists but cannot be compared must not confirm a duplicate.
+    lines = []
+    for item in invoice.items if invoice else ():
+        name, amount, tax = _line_values(item)
+        tax_key = tax if tax is not None else _tax_label(item)
+        if not name or amount is None or tax_key is None:
+            return None
+        lines.append((name, amount, tax_key))
     return (
         *amounts,
         *(_normal_name(str(row.get(f"{party}_name") or "")) for party in ("buyer", "seller")),
         *(_normal_tax_id(str(row.get(f"{party}_tax_id") or "")) for party in ("buyer", "seller")),
         *(row.get(column) for column in _DUPLICATE_FIELDS),
+        tuple(lines),
     )
 
 
@@ -329,6 +360,12 @@ def _summarize(
 ) -> tuple[dict[str, Any], dict[int, _DuplicateAction]]:
     """Human reports also check duplicate groups when every row is included by default."""
     rows = [result if isinstance(result, dict) else invoice_row(result) for result in results]
+
+    def signature_at(index: int) -> tuple[Any, ...] | None:
+        result = results[index] if for_report else None
+        invoice = result.invoice if isinstance(result, InvoiceFile) else None
+        return _duplicate_signature(rows[index], invoice)
+
     invoice_indexes = [index for index, row in enumerate(rows) if not row["error"]]
     invoices = [rows[index] for index in invoice_indexes]
     groups: dict[tuple[str, str], list[int]] = {}
@@ -350,8 +387,8 @@ def _summarize(
             if len(group) < 2:
                 continue
             first, *others = group
-            signature = _duplicate_signature(rows[first])
-            if signature is None or any(_duplicate_signature(rows[index]) != signature for index in others):
+            signature = signature_at(first)
+            if signature is None or any(signature_at(index) != signature for index in others):
                 actions.update(dict.fromkeys(group, "review"))
                 review_count += 1
             else:
