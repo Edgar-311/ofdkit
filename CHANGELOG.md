@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-13
+
+### Fixed
+
+- In desktop batch review, the filtered total and exported Excel workbook warn
+  when the filter leaves out read failures. Their contents and dates are
+  unknown; do not assume they fall outside the reporting period or count as
+  zero. No excluded paths, records, or amounts are included.
+
 ## [0.12.2] - 2026-12-12
 
 ### Fixed
@@ -385,7 +394,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.12.2...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.12.3...HEAD
+[0.12.3]: https://github.com/Edgar-311/ofdkit/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/Edgar-311/ofdkit/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/Edgar-311/ofdkit/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Edgar-311/ofdkit/compare/v0.11.0...v0.12.0
