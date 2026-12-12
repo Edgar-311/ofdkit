@@ -5,6 +5,17 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-12
+
+### Added
+
+- Desktop batch review can preview an OFD inside a ZIP found during a
+  folder scan. Return to the same filtered list, page and selection without
+  reopening the ZIP as a separate batch. The read-only preview checks the
+  original archive and the exact entry, including names that occur twice.
+  It reads the selected entry in memory, never extracts it to disk, and
+  asks for a rescan if the source changed. Export formats are unchanged.
+
 ## [0.9.10] - 2026-12-12
 
 ### Fixed
@@ -331,7 +342,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.10...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Edgar-311/ofdkit/compare/v0.9.10...v0.10.0
 [0.9.10]: https://github.com/Edgar-311/ofdkit/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/Edgar-311/ofdkit/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/Edgar-311/ofdkit/compare/v0.9.7...v0.9.8
