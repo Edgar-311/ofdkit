@@ -1631,12 +1631,16 @@ class WindowTest(unittest.TestCase):
             window.check_batch.invoke()
             wait(window)
             window.filter_month.set("2026-01")
-            window.show_filtered_summary.invoke()
-            summary = next(widget for widget in root.winfo_children() if isinstance(widget, desktop.tk.Toplevel))
-            text = next(widget for widget in summary.winfo_children()[0].winfo_children()
-                        if isinstance(widget, desktop.ScrolledText))
-            self.assertIn("筛选范围外另有读取失败", text.get("1.0", "end"))
+            with patch.object(window, "_display", wraps=window._display) as shown:
+                window.show_filtered_summary.invoke()
+                root.update()
+            summary = root.grab_current()
+            self.assertIsNotNone(summary)
+            self.assertEqual(summary.title(), "筛选结果合计")
+            text = next(call.args[1] for call in shown.call_args_list if call.args[0] is not window.row_detail)
+            self.assertIn("筛选范围外另有读取失败", text)
             summary.destroy()
+            root.update()
             out = folder / "部分交接.xlsx"
             with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(out)):
                 shortcut()
