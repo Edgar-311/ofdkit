@@ -34,6 +34,18 @@ def plain_ofd():
     return OFDBuilder().build([[Text("普通文档", 20, 30)]])
 
 
+def allocated_document(first="60.00", first_tax="3.60", second="40.00", second_tax="2.40"):
+    """Plain document with the same top-level amounts but adjustable line allocations."""
+    def line(name, amount, tax):
+        return f"<GoodsInfo><Item>{name}</Item><Amount>{amount}</Amount><TaxAmount>{tax}</TaxAmount></GoodsInfo>"
+
+    tag = ("<root><InvoiceNo>00007</InvoiceNo><IssueDate>2026-03-21</IssueDate>"
+           "<TaxExclusiveTotalAmount>100.00</TaxExclusiveTotalAmount><TaxTotalAmount>6.00</TaxTotalAmount>"
+           "<TaxInclusiveTotalAmount>106.00</TaxInclusiveTotalAmount><GoodsInfos>"
+           + line("服务甲", first, first_tax) + line("服务乙", second, second_tax) + "</GoodsInfos></root>")
+    return OFDBuilder().build([[Text("普通测试文档", 20, 30)]], custom_tag=tag)
+
+
 class ArchiveTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -157,6 +169,56 @@ class DuplicateTest(unittest.TestCase):
         self.assertEqual(totals["total_amount_sum_without_duplicates"], "15.00")
         self.assertEqual(totals, summary(rows, exclude_duplicates=True))
         self.assertEqual(rows, [batch.invoice_row(result) for result in results])
+
+    def test_report_line_allocations_agree_with_review_but_keep_flat_summary_compatible(self):
+        from ofdkit.review import review_invoices
+
+        a = allocated_document()
+        for b, conflict in (
+            (allocated_document("70", "4.20", "30", "1.80"), True),
+            (allocated_document("60", "3.00", "40", "3.00"), True),
+            (allocated_document("60", "3.6", "40.0", "2.4"), False),
+        ):
+            for results in (self.read(a, b), self.read(b, a)):
+                for row in review_invoices(results).rows:
+                    self.assertEqual([(f.code, f.field) for f in row.findings],
+                                     [("duplicate_conflict", "line_items") if conflict else ("duplicate_match", None)])
+                for strict in (False, True):
+                    totals = batch.report_totals(results, exclude_duplicates=strict)
+                    self.assertEqual(totals["duplicate_review_groups"], int(conflict))
+                    self.assertEqual(totals["total_amount_sum"], "106.00" if strict and not conflict else "212.00")
+                    flat = [batch.invoice_row(result) for result in results]
+                    machine = summary(results, exclude_duplicates=strict)
+                    self.assertEqual(machine, summary(flat, exclude_duplicates=strict))
+                    self.assertEqual(machine["total_amount_sum"], "106.00" if strict else "212.00")
+
+    def test_report_line_completeness_labels_and_original_order(self):
+        def verdict(left, right):
+            records = [InvoiceFile(str(n), Invoice(invoice_number="01", amount_without_tax="100",
+                                                   tax_amount="0", total_amount="100", items=items))
+                       for n, items in enumerate((left, right))]
+            return batch.report_totals(records, exclude_duplicates=True)["duplicates_excluded"]
+
+        def line(tax=None, rate=None, amount="100"):
+            return LineItem(name="服务", amount=amount, tax_amount=tax, tax_rate=rate)
+
+        self.assertEqual(verdict([], []), 1)
+        self.assertEqual(verdict([], [line("0")]), 0)
+        self.assertEqual(verdict([line("0")], [line("0.00")]), 1)
+        for item in (line(), line("***"), line("无法识别"), line("0", amount=None),
+                     line("无法识别", "免税"), line("免税", "不征税")):
+            self.assertEqual(verdict([item], [item]), 0)
+        for item in (line("免税"), line(None, "免税"), line("***", "不征税")):
+            self.assertEqual(verdict([item], [item]), 1)
+            self.assertEqual(verdict([item], [line("0")]), 0)
+        self.assertEqual(verdict([line("免税")], [line("不征税")]), 0)
+        self.assertEqual(verdict([line("免税")], [line(None, "免税")]), 0)
+        marked = [line("免税", amount="50"), line("不征税", amount="50")]
+        self.assertEqual(verdict(marked, marked[::-1]), 0)
+        # Same distinct names, row count, totals and set of lines; review compares in source order.
+        lines = [line("0", amount="110"), line("0", amount="-10")]
+        self.assertEqual(verdict(lines, lines), 1)
+        self.assertEqual(verdict(lines, lines[::-1]), 0)
 
     def test_opt_in_preserves_entire_groups_needing_review(self):
         with tempfile.TemporaryDirectory() as directory:

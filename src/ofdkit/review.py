@@ -9,7 +9,6 @@ import io
 import json
 import re
 import sys
-import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -18,7 +17,10 @@ from pathlib import Path
 from typing import Any, BinaryIO, TextIO
 
 from ._guard import PathGuard
-from .batch import AMOUNT_LABELS, NO_INVOICE, InvoiceFile, buyer_mismatch, find_ofd_files, invoice_row, read_invoice_files
+from .batch import (
+    AMOUNT_LABELS, NO_INVOICE, InvoiceFile, _line_values, _review_text as _normal,
+    buyer_mismatch, find_ofd_files, invoice_row, read_invoice_files,
+)
 from .export_output import atomic_output, output_path
 from .invoice import AMOUNT_FIELDS, Invoice, parse_amount
 
@@ -154,10 +156,6 @@ def _date(value: str | None) -> dt.date | None:
         return None
 
 
-def _normal(value: str | None) -> str:
-    return "".join(unicodedata.normalize("NFKC", value or "").casefold().split())
-
-
 def _amount_difference(observed: Decimal, parts: Sequence[Decimal]) -> tuple[str, str] | None:
     # Preserve exact comparisons for sums that exceed the process's Decimal precision.
     values = (observed, *parts)
@@ -227,9 +225,7 @@ def _duplicate_values(invoice: Invoice) -> dict[str, Any]:
         "seller": _normal(invoice.seller.name) or None,
         "seller_tax_id": _normal(invoice.seller.tax_id) or None,
         "invoice_type": _normal(invoice.invoice_type) or None,
-        "line_items": tuple(
-            (_normal(item.name), parse_amount(item.amount), parse_amount(item.tax_amount)) for item in invoice.items
-        ) or None,
+        "line_items": tuple(_line_values(item) for item in invoice.items) or None,
     }
 
 
