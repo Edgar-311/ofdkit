@@ -5,6 +5,14 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.12.4] - 2026-12-13
+
+### Added
+
+- Return to the previous batch filters after checking read failures, including
+  after a rescan of the same source. A new source or a manual filter edit
+  discards the saved filters.
+
 ## [0.12.3] - 2026-12-13
 
 ### Fixed
@@ -394,7 +402,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.12.3...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.12.4...HEAD
+[0.12.4]: https://github.com/Edgar-311/ofdkit/compare/v0.12.3...v0.12.4
 [0.12.3]: https://github.com/Edgar-311/ofdkit/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/Edgar-311/ofdkit/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/Edgar-311/ofdkit/compare/v0.12.0...v0.12.1

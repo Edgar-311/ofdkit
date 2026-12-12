@@ -97,6 +97,7 @@ class _Window:
         # Keep real-file checks separate from the repeatable practice exercise.
         self._options_before_sample: tuple[str, bool] | None = None
         self._scope_notice = ""
+        self._before_failure_filter: tuple[str, str, str] | None = None
         self.sort_column: BatchColumn | None = None
         self.sort_reverse = False
         self.filtered_rows: list[BatchRow] = []
@@ -696,20 +697,39 @@ class _Window:
         else:
             self.status.set(f"检查完成。{batch.count_text}。{notice}可筛选、查看合计或导出。")
 
+    def _filter_values(self) -> tuple[str, str, str]:
+        return self.filter_status.get(), self.filter_month.get(), self.filter_query.get()
+
     def _show_read_failures(self) -> None:
-        if self.busy or self.batch is None or not self.batch.read_failures:
+        if self.busy or self.batch is None:
             return
-        self.filter_query.set("")
-        self.filter_month.set(ALL_MONTHS)
-        self.filter_status.set("读取失败")
+        if self._before_failure_filter is not None:
+            status, month, query = self._before_failure_filter
+            self._before_failure_filter = None
+            self.filter_status.set(status)
+            self.filter_month.set(month)
+            self.filter_query.set(query)
+        elif self.batch.read_failures:
+            failure_filter = "读取失败", ALL_MONTHS, ""
+            previous = self._filter_values() if self._batch_filtered() else None
+            if previous == failure_filter:
+                return
+            self.filter_query.set("")
+            self.filter_month.set(ALL_MONTHS)
+            self.filter_status.set("读取失败")
+            # Store after writes so the traces do not treat this as a manual filter edit.
+            self._before_failure_filter = previous
         self._apply_filter()
 
     def _reset_filters(self) -> None:
+        self._before_failure_filter = None
         self.filter_status.set(FILTER_CHOICES[0])
         self.filter_month.set(ALL_MONTHS)
         self.filter_query.set("")
 
     def _schedule_filter(self, *_: str) -> None:
+        if self._before_failure_filter is not None and self._filter_values() != ("读取失败", ALL_MONTHS, ""):
+            self._before_failure_filter = None  # A manual edit supersedes the saved scope.
         self.copy_source.state(["disabled"])  # The current row may disappear before the filter runs.
         if self._filter_timer is not None:
             self.root.after_cancel(self._filter_timer)
@@ -967,6 +987,8 @@ class _Window:
         batch = active and self.batch is not None
         row = self._selected_batch_row()
         snapshot = self.preview is not None and self.preview.batch_label is not None
+        can_restore = self._before_failure_filter is not None
+        self.only_read_failures.configure(text="返回原筛选" if can_restore else "只看读取失败")
         states = (
             (self.open_selected, batch and row is not None and row.local_source is not None),
             (self.copy_source, batch and self._filter_timer is None and row is not None and row.source_path is not None),
@@ -986,7 +1008,7 @@ class _Window:
             (self.show_summary, batch),
             (self.show_filtered_summary, batch),
             (self.filter_combo, batch), (self.month_combo, batch), (self.filter_entry, batch), (self.clear_filters, batch),
-            (self.only_read_failures, active and self.batch is not None and self.batch.read_failures > 0),
+            (self.only_read_failures, batch and (can_restore or self.batch.read_failures > 0)),
             (self.previous_batch, batch and self.batch_page > 0),
             (self.next_batch, batch and (self.batch_page + 1) * _BATCH_PAGE_SIZE < len(self.filtered_rows)),
         )
