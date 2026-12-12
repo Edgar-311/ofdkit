@@ -136,6 +136,32 @@ def main() -> int:
                     if ("仅含筛选结果，非整批" not in strings or "未完成.zip" in strings
                             or b"<v>265.00</v>" not in workbook.read("xl/worksheets/sheet1.xml")):
                         return 2
+                # Read the two real dialogs in the frozen app, not just the data helpers.
+                def dialog_text(widget):
+                    if isinstance(widget, tkinter.Text):
+                        return widget.get("1.0", "end-1c")
+                    return "".join(dialog_text(child) for child in widget.winfo_children())
+
+                window.try_invoice_sample.invoke()
+                if not wait_for_job() or window.batch is None:
+                    return 2
+                window.filter_status.set("无提醒")
+                for button, title, count, amount in (
+                    (window.show_filtered_summary, "筛选结果合计", 1, "53.00"),
+                    (window.show_summary, "整批合计", 3, "265.00"),
+                ):
+                    button.invoke()
+                    root.update_idletasks()
+                    dialogs = [child for child in root.winfo_children()
+                               if isinstance(child, tkinter.Toplevel) and child.title() == title]
+                    if len(dialogs) != 1:
+                        return 2
+                    text = dialog_text(dialogs[0])
+                    dialogs[0].destroy()
+                    if f"共 {count} 条记录" not in text or f"价税合计 {amount} 元" not in text:
+                        return 2
+                    if count == 1 and ("265.00" in text or "159.00" in text):
+                        return 2
                 report = save_batch(batch, folder / "样例.xlsx")
                 with ZipFile(report) as workbook:
                     if workbook.testzip() is not None or "xl/workbook.xml" not in workbook.namelist():

@@ -5,6 +5,20 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-12
+
+### Added
+
+- Preview totals for all matching pages in desktop batch review without
+  saving a workbook. The preview uses the same rows and duplicate decisions
+  as the filtered Excel export. The whole-batch summary remains available.
+
+### Fixed
+
+- Desktop totals now distinguish a column with no usable numbers from a
+  genuine zero. They count records rather than outer files and preserve
+  fractions smaller than a cent when present in the export.
+
 ## [0.11.0] - 2026-12-12
 
 ### Added
@@ -352,7 +366,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Edgar-311/ofdkit/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Edgar-311/ofdkit/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Edgar-311/ofdkit/compare/v0.9.10...v0.10.0
 [0.9.10]: https://github.com/Edgar-311/ofdkit/compare/v0.9.9...v0.9.10

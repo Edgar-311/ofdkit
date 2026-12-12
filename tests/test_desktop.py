@@ -497,6 +497,73 @@ class DesktopTest(unittest.TestCase):
             desktop_data.save_text(preview, target, "9")
         self.assertIn("第二页", target.read_text(encoding="utf-8"))
 
+    def test_filter_summary_matches_excel_amounts_without_turning_missing_or_tiny_values_into_zero(self):
+        from .test_amounts import amounts_ofd
+
+        cases = (
+            ("缺值", None, "无可计入数值", None),
+            ("无效", "无法识别", "无可计入数值", None),
+            ("为零", "0", "0.00 元", "0"),
+            ("一位", "3.1", "3.10 元", "3.1"),
+            ("半分", "1.005", "1.005 元", "1.005"),
+            ("负数", "-0.004", "-0.004 元", "-0.004"),
+            ("文本", "0.0000001", "1E-7（Excel 按文本保存）", "1E-7"),
+        )
+        path = self.root / "测试.ofd"
+        for name, amount, display, cache in cases:
+            with self.subTest(case=name):
+                path.write_bytes(amounts_ofd("001", amount, "12.00", None))
+                batch = desktop_data.scan_batch(self.root, False, "", False)
+                before = desktop_data.filtered_summary(batch, batch.rows)
+                for text in (before, batch.review):
+                    self.assertIn("价税合计 " + display, text)
+                    self.assertIn("金额 12.00 元", text)
+                    self.assertIn("税额 无可计入数值", text)
+                    self.assertEqual("两位小数" in text, name in ("半分", "负数"))
+                saved = desktop_data.save_batch(batch, self.root / "输出.xlsx", batch.rows)
+                self.assertEqual(invoice_sheet_values(saved)[2][10:13], ["12.00", None, cache])
+
+    def test_filter_summary_uses_full_group_decisions_but_no_hidden_details(self):
+        path = self.root / "2026-01-内部测试.zip"
+        a = dated_document("001", "2026-01-31", "53.00")
+        clean = dated_document("002", "2026-01-01", "11.00")
+        path.write_bytes(zip_parts({
+            "选取甲.ofd": a, "选取乙.ofd": a, "隐藏.ofd": dated_document("001", "2025-12-31", "79.50"),
+            "普通甲.ofd": clean, "普通乙.ofd": clean, "普通丙.ofd": clean,
+            "冲销甲.ofd": dated_document("003", "2024-01-01", "17.00"),
+            "冲销乙.ofd": dated_document("004", "2024-01-02", "-17.00"),
+            "损坏.ofd": b"", "说明.ofd": OFDBuilder().build([[Text("普通文档", 10, 20)]]),
+        }))
+        for strict in (False, True):
+            batch = desktop_data.scan_batch(path, False, "", strict)
+            self.assertIn("共 10 条记录", batch.review)
+            self.assertNotIn("个文件", batch.review)
+            self.assertIn("匹配整批记录", desktop_data.filtered_summary(batch, batch.rows))
+            for query, amount in (("选取甲", "53.00"), ("选取", "106.00"), ("", "117.00" if strict else "139.00")):
+                rows = desktop_data.select_batch_rows(batch.rows, month="2026-01", query=query)
+                text = desktop_data.filtered_summary(batch, rows)
+                self.assertIn("所有匹配页", text)
+                self.assertIn(f"共 {len(rows)} 条记录", text)
+                self.assertNotIn("个文件", text)
+                self.assertIn(f"价税合计 {amount} 元", text)
+                self.assertIn("另有同号记录在筛选范围外", text)
+                self.assertIn("人工核对", text)
+                for hidden in ("内部测试", "选取", "2026-01", "2025-12-31", "79.50", "隐藏", "仅供参考"):
+                    self.assertNotIn(hidden, text)
+                if strict and not query:
+                    self.assertIn("1 组一致副本各计一次", text)
+                    self.assertIn("2 条重复记录未计入合计", text)
+                target = desktop_data.save_batch(batch, self.root / "交接.xlsx", rows)
+                self.assertEqual(invoice_sheet_values(target)[len(rows) + 1][12], amount)
+            offset = desktop_data.select_batch_rows(batch.rows, query="冲销")
+            self.assertIn("价税合计 0.00 元", desktop_data.filtered_summary(batch, offset))
+            for status in ("读取失败", "普通文档"):
+                selected = desktop_data.select_batch_rows(batch.rows, status=status)
+                text = desktop_data.filtered_summary(batch, selected)
+                self.assertIn("没有可计入的发票数据", text)
+                self.assertNotIn("0.00", text)
+            self.assertEqual(desktop_data.filtered_summary(batch, []), "没有匹配的记录。请修改或清除筛选条件。")
+
     def test_issue_month_uses_valid_dates_not_the_archive_name_or_other_filters(self):
         source = self.root / "2026-01-汇总.zip"
         days = ("2025-12-31", "2026年1月1日", "20260131", "2026/2/1", "2026-01-32", None,
@@ -1374,6 +1441,61 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(output.read_text(encoding="utf-8"), "当前文件文字")
 
     @isolated_on_macos
+    def test_filtered_totals_button_uses_current_scope_on_all_pages_without_saving(self):
+        root, window, wait = self._open_window()
+        root.geometry("760x570")
+        root.deiconify()
+        window.tabs.select(window.batch_tab)
+        window.try_invoice_sample.invoke()
+        wait(window)
+        button = window.show_filtered_summary
+        self.assertIs(window.export_filtered.tk_focusNext(), button)
+        self.assertEqual(window.show_summary.cget("text"), "查看整批合计")
+
+        def preview(keyboard=False):
+            with patch.object(window, "_display", wraps=window._display) as shown:
+                if keyboard:
+                    button.focus_force()
+                    root.update()
+                    button.event_generate("<KeyPress-space>")
+                    button.event_generate("<KeyRelease-space>")
+                else:
+                    button.invoke()
+                root.update()
+            dialog = root.grab_current()
+            self.assertEqual(dialog.title(), "筛选结果合计")
+            text = next(call.args[1] for call in shown.call_args_list if call.args[0] is not window.row_detail)
+            dialog.focus_force()
+            root.update()
+            dialog.event_generate("<Escape>")
+            root.update()
+            self.assertIsNone(root.grab_current())
+            return text
+
+        with (patch.object(desktop, "_BATCH_PAGE_SIZE", 1),
+              patch.object(desktop.filedialog, "asksaveasfilename", side_effect=AssertionError),
+              patch.object(desktop_data, "atomic_output", side_effect=AssertionError),
+              patch.object(desktop_data, "read_invoice_files", side_effect=AssertionError)):
+            window.filter_status.set("重复号码")
+            window._apply_filter()
+            window.next_batch.invoke()
+            window.batch_table.selection_set("1")
+            root.update()
+            selected = window._selected_batch_row()
+            text = preview(keyboard=True)
+            self.assertIn("共 2 条记录", text)
+            self.assertIn("价税合计 212.00 元", text)
+            self.assertIn("仅供参考：一致副本只算一次，价税合计 106.00 元", text)
+            self.assertNotIn("265.00", text)
+            self.assertEqual(window.batch_page, 1)
+            self.assertIs(window._selected_batch_row(), selected)
+            window.filter_status.set("无提醒")
+            self.assertIn("价税合计 53.00 元", preview())  # Before the debounce timer.
+            window.filter_query.set("空范围")
+            self.assertIn("没有匹配的记录", preview())
+            self.assertIn("价税合计 265.00 元", window.batch.review)
+
+    @isolated_on_macos
     def test_month_controls_fit_minimum_width_with_native_and_larger_text(self):
         root, window, wait = self._open_window()
         root.deiconify()
@@ -1384,6 +1506,8 @@ class WindowTest(unittest.TestCase):
         month = window.month_combo
         self.assertEqual(month.get(), "2026-01")
         font = desktop.font.Font(root=root, font=month.cget("font"))
+        actions = (window.check_batch, window.export_all, window.export_filtered,
+                   window.show_filtered_summary, window.show_summary, window.copy_source)
         for scale in (1, 1.5):
             with self.subTest(text_scale=scale):
                 root.geometry("995x730")
@@ -1393,9 +1517,13 @@ class WindowTest(unittest.TestCase):
                     font.configure(size=round(font.actual("size") * scale))
                     for control in (window.filter_combo, month, window.filter_entry):
                         control.configure(font=font)
+                    desktop.ttk.Style(root).configure("Larger.TButton", font=font)
+                    for control in actions:
+                        control.configure(style="Larger.TButton")
                 root.geometry("760x570")
                 root.update()
-                for control in (window.filter_combo, month, window.only_read_failures, window.filter_entry, window.clear_filters):
+                for control in (*actions, window.filter_combo, month, window.only_read_failures,
+                                window.filter_entry, window.clear_filters):
                     self.assertTrue(control.winfo_ismapped())
                     self.assertGreaterEqual(control.winfo_width(), control.winfo_reqwidth())
                     self.assertLessEqual(control.winfo_rootx() + control.winfo_width(), root.winfo_rootx() + root.winfo_width())

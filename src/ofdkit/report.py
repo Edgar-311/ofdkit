@@ -91,13 +91,21 @@ def duplicate_review_notice(groups: int) -> str:
 
 def summary_text(totals: dict[str, Any]) -> str:
     """Only present a duplicate reference when the groups were checked."""
+    return _summary_text(totals)
+
+
+def _summary_text(totals: dict[str, Any], *, desktop_amounts: dict[str, str] | None = None) -> str:
     counts = [f"{totals['invoices']} 张发票"]
     if totals["without_invoice_data"]:
         counts.append(f"{totals['without_invoice_data']} 个不是发票")
     if totals["errors"]:
         counts.append(f"{totals['errors']} 个读不出来")
-    text = f"共 {totals['files']} 个文件：{'，'.join(counts)}。"
-    if totals["invoices"]:
+    unit = "条记录" if desktop_amounts is not None else "个文件"
+    text = f"共 {totals['files']} {unit}：{'，'.join(counts)}。"
+    if totals["invoices"] and desktop_amounts is not None:
+        text += f"\n价税合计 {desktop_amounts['total_amount']}。"
+        text += f"\n金额 {desktop_amounts['amount_without_tax']}；税额 {desktop_amounts['tax_amount']}。"
+    elif totals["invoices"]:
         parts = [
             f"{label} {money(totals[key])}"
             for label, key in (("金额", "amount_without_tax_sum"), ("税额", "tax_amount_sum"))
@@ -112,15 +120,22 @@ def summary_text(totals: dict[str, Any]) -> str:
     if totals.get("buyer_mismatches"):
         text += f"\n有 {totals['buyer_mismatches']} 张发票的购买方不对（抬头或税号和你指定的不一样），请看“提醒”一栏。"
     if "duplicates_excluded" in totals:
-        text += f"\n有 {totals['duplicates_excluded']} 条重复记录未计入合计，明细保留全部记录。"
+        if desktop_amounts is None:
+            text += f"\n有 {totals['duplicates_excluded']} 条重复记录未计入合计，明细保留全部记录。"
+        elif not totals["duplicates_excluded"]:
+            text += "\n已开启排重，没有自动排除的副本。"
+        else:
+            text += f"\n有 {totals['duplicates_excluded']} 条重复记录未计入合计，仍列在明细中。"
         if totals["duplicate_review_groups"]:
             text += f"\n有 {totals['duplicate_review_groups']} 组同号发票信息不一致或金额不完整，仍按原记录计算，请人工核对。"
-    elif totals["duplicates"]:
+    elif totals["duplicates"] or (desktop_amounts is not None and totals.get("duplicate_review_groups")):
         groups = totals.get("duplicate_review_groups")
         if groups is None:  # A machine summary alone does not confirm copies.
             text += "\n发现同号记录，需核对是否为一致副本。"
         elif groups:
             text += "\n" + duplicate_review_notice(groups)
+        elif desktop_amounts is not None:
+            text += f"\n仅供参考：一致副本只算一次，价税合计 {desktop_amounts['reference']}。"
         else:
             text += f"\n全表参考：一致副本只算一次，价税合计 {money(totals['total_amount_sum_without_duplicates'])} 元。"
     return text

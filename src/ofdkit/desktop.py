@@ -19,6 +19,7 @@ from .desktop_data import (
     BatchRow,
     Preview,
     TextHit,
+    filtered_summary,
     find_preview,
     month_choices,
     read_preview,
@@ -225,19 +226,16 @@ class _Window:
         self.buyer_entry.pack(side="left", fill="x", expand=True)
         ttk.Label(options, text="公司全名或税号（选填）").pack(side="left", padx=(6, 0))
 
-        actions = ttk.Frame(tab)
-        actions.pack(fill="x", pady=(0, 5))
+        actions, summaries = self._split_bar(tab)
         self.check_batch = self._button(actions, "检查文件", self._start_scan)
         self.export_all = self._button(actions, "导出全部…", self._choose_batch_destination)
         self.export_filtered = self._button(actions, "导出筛选结果…", lambda: self._choose_batch_destination(filtered=True))
-        self.show_summary = self._button(actions, "查看整批合计", self._show_batch_summary)
-        self.copy_source = self._button(actions, "复制来源路径", self._copy_batch_source)
+        self.show_filtered_summary = self._button(summaries, "筛选结果合计", lambda: self._show_batch_summary(filtered=True))
+        self.show_filtered_summary.configure(takefocus=True)
+        self.show_summary = self._button(summaries, "查看整批合计", self._show_batch_summary)
+        self.copy_source = self._button(summaries, "复制来源路径", self._copy_batch_source)
 
-        filters = ttk.Frame(tab)
-        filters.pack(fill="x", pady=(0, 5))
-        filters.columnconfigure(1, weight=1)
-        choices = ttk.Frame(filters)
-        choices.grid(row=0, column=0, sticky="w")
+        choices, keywords = self._split_bar(tab)
         ttk.Label(choices, text="筛选状态").pack(side="left", padx=(0, 5))
         self.filter_status = tk.StringVar(value=FILTER_CHOICES[0])
         self.filter_combo = ttk.Combobox(choices, textvariable=self.filter_status, values=FILTER_CHOICES, state="readonly", width=12)
@@ -246,23 +244,12 @@ class _Window:
         self.filter_month = tk.StringVar(value=ALL_MONTHS)
         self.month_combo = ttk.Combobox(choices, textvariable=self.filter_month, values=(ALL_MONTHS,), state="readonly", width=11)
         self.month_combo.pack(side="left", padx=(0, 9))
-        keywords = ttk.Frame(filters)
-        keywords.grid(row=0, column=1, sticky="ew")
         self.only_read_failures = self._button(keywords, "只看读取失败", self._show_read_failures)
         ttk.Label(keywords, text="筛选关键词").pack(side="left", padx=(0, 5))
         self.filter_query = tk.StringVar()
         self.filter_entry = ttk.Entry(keywords, textvariable=self.filter_query, width=10)
         self.filter_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
         self.clear_filters = self._button(keywords, "清除筛选", self._reset_filters)
-
-        def fit_filters(event: tk.Event) -> None:
-            # Wrap instead of losing the keyword or clear controls in narrow windows.
-            if event.width < choices.winfo_reqwidth() + keywords.winfo_reqwidth():
-                keywords.grid(row=1, column=0, columnspan=2)
-            else:
-                keywords.grid(row=0, column=1, columnspan=1)
-
-        filters.bind("<Configure>", fit_filters)
 
         self.batch_table = self._table(tab, _BATCH_COLUMNS, height=7, horizontal=True)
         self.batch_table.bind("<<TreeviewSelect>>", self._show_selected_row)
@@ -282,6 +269,25 @@ class _Window:
             option.trace_add("write", self._clear_batch)
         for option in (self.filter_status, self.filter_query, self.filter_month):
             option.trace_add("write", self._schedule_filter)
+
+    @staticmethod
+    def _split_bar(parent: ttk.Frame) -> tuple[ttk.Frame, ttk.Frame]:
+        """Wrap a group of controls rather than clipping it on narrow screens."""
+        bar = ttk.Frame(parent)
+        bar.pack(fill="x", pady=(0, 5))
+        bar.columnconfigure(1, weight=1)
+        left, right = ttk.Frame(bar), ttk.Frame(bar)
+        left.grid(row=0, column=0, sticky="w")
+        right.grid(row=0, column=1, sticky="ew")
+
+        def fit(event: tk.Event) -> None:
+            if event.width < left.winfo_reqwidth() + right.winfo_reqwidth():
+                right.grid(row=1, column=0, columnspan=2)
+            else:
+                right.grid(row=0, column=1, columnspan=1)
+
+        bar.bind("<Configure>", fit)
+        return left, right
 
     @staticmethod
     def _button(parent: ttk.Frame, text: str, command: Callable[[], None]) -> ttk.Button:
@@ -833,17 +839,26 @@ class _Window:
             lines.append("此来源仅显示位置，不可直接打开。")
         self._display(self.row_detail, "\n".join(lines))
 
-    def _show_batch_summary(self) -> None:
-        if self.batch is None:
+    def _show_batch_summary(self, *, filtered: bool = False) -> None:
+        if self.busy or self.batch is None:
             return
+        if filtered and self._filter_timer is not None:
+            self._apply_filter()
+        text = filtered_summary(self.batch, self.filtered_rows) if filtered else self.batch.review
         summary = tk.Toplevel(self.root)
-        summary.title("整批合计")
+        summary.title("筛选结果合计" if filtered else "整批合计")
         summary.transient(self.root)
         summary.geometry("650x360")
         content = ttk.Frame(summary, padding=10)
         content.pack(fill="both", expand=True)
-        self._display(self._text_area(content, height=9, expand=True), self.batch.review)
-        ttk.Button(content, text="关闭", command=summary.destroy).pack(anchor="e", pady=(7, 0))
+        self._display(self._text_area(content, height=9, expand=True), text)
+        close = ttk.Button(content, text="关闭", command=summary.destroy)
+        close.pack(anchor="e", pady=(7, 0))
+        summary.bind("<Escape>", lambda _: summary.destroy())
+        if filtered:
+            # Do not let the underlying filter change while these figures are displayed.
+            summary.grab_set()
+            close.focus_set()
 
     def _choose_batch_destination(self, *, filtered: bool = False) -> None:
         batch = self.batch
@@ -949,6 +964,7 @@ class _Window:
             (self.duplicate_toggle, active), (self.buyer_entry, active),
             (self.check_batch, active and (self.source is not None or self._options_before_sample is not None)),
             (self.export_all, batch), (self.export_filtered, batch and bool(self.filtered_rows)), (self.show_summary, batch),
+            (self.show_filtered_summary, batch),
             (self.filter_combo, batch), (self.month_combo, batch), (self.filter_entry, batch), (self.clear_filters, batch),
             (self.only_read_failures, active and self.batch is not None and self.batch.read_failures > 0),
             (self.previous_batch, batch and self.batch_page > 0),
