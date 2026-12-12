@@ -60,6 +60,15 @@ def progress_zip(path):
         archive.writestr("0999.ofd", b"synthetic unreadable")
 
 
+def invoice_sheet_values(path):
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(path) as book:
+        texts = [t.text for t in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(ns + "t")]
+        sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+    return [[texts[int(c.findtext(ns + "v"))] if c.get("t") == "s" else c.findtext(ns + "v") or None
+             for c in row] for row in sheet.find(ns + "sheetData")]
+
+
 class DesktopTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -124,6 +133,41 @@ class DesktopTest(unittest.TestCase):
                         self.assertIsNone(cell.find("m:v", ns).text)
                 else:
                     self.assertEqual(total.find("m:v", ns).text, "143.50")
+
+    def test_filtered_xlsx_only_inherits_review_from_its_own_partial_group(self):
+        from .test_amounts import amounts_ofd
+        from .test_batch import invoice_ofd
+
+        # Same number, different legacy codes: neither group can taint the other one.
+        a = invoice_ofd("0007", "106.00", code="001")
+        b = invoice_ofd("0007", "12.00", code="002")
+        c = invoice_ofd("0008", "9.00")
+        source = self.root / "测试.zip"
+        source.write_bytes(zip_parts({
+            "留-A1.ofd": a, "留-A2.ofd": a, "隐藏差异.ofd": invoice_ofd("0007", "53.00", code="001"),
+            "留-B1.ofd": b, "留-B2.ofd": b, "留-C1.ofd": c, "留-C2.ofd": c,
+            "隐藏缺额.ofd": amounts_ofd("0008", None, "0.00", "9.00"), "坏件.ofd": b"",
+        }))
+        for strict in (False, True):
+            batch = desktop_data.scan_batch(source, False, "", strict)
+            for query, total, reference, partial in (
+                ("留-A1", "106.00", None, 1), ("留-B", "12.00" if strict else "24.00", None if strict else "12.00", 0),
+                ("留-C", "18.00", None, 2), ("留-", "242.00" if strict else "254.00", None, 4),
+                ("坏件", None, None, 0),
+            ):
+                with self.subTest(strict=strict, query=query):
+                    selected = desktop_data.select_batch_rows(batch.rows, query=query, sort="file", reverse=True)
+                    rows = invoice_sheet_values(desktop_data.save_batch(batch, self.root / "核对.xlsx", selected))
+                    footer = len(selected) + 1
+                    self.assertEqual(rows[footer][12], total)
+                    self.assertEqual([r[12] for r in rows[footer + 1:] if r[12]], [reference] if reference else [])
+                    self.assertEqual(sum("另有同号记录未导出" in (r[13] or "") for r in rows[1:footer]), partial)
+                    self.assertNotIn("隐藏", str(rows))
+                    if query == "留-":
+                        self.assertIn("2 组同号", str(rows[footer + 1:]))
+            with self.assertRaisesRegex(ValueError, "没有可以导出"):
+                desktop_data.save_batch(batch, self.root / "空.xlsx", [])
+            self.assertFalse((self.root / "空.xlsx").exists())
 
     def test_scan_progress_counts_completed_rows_across_paths_and_zip_members(self):
         archive = self.root / "批量.zip"
@@ -787,6 +831,46 @@ class WindowTest(unittest.TestCase):
                         strings = workbook.read("xl/sharedStrings.xml").decode()
                         self.assertEqual("2 组同号记录" in strings, count == 8)
                         self.assertEqual("仅排除一致副本" in strings, count == 2)
+
+    @isolated_on_macos
+    def test_filtered_export_cannot_reclassify_a_partial_conflicting_group(self):
+        from .test_batch import invoice_ofd
+        from .test_invoice import DIGITAL_INVOICE_TAG, _values_page
+
+        _, window, wait = self._open_window()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            a = OFDBuilder().build([_values_page()], custom_tag=DIGITAL_INVOICE_TAG)
+            b = invoice_ofd("00000000000000000001", "53.00", seller="仅在未选记录出现的测试单位")
+            archive = folder / "合成.zip"
+            archive.write_bytes(zip_parts({"待核甲.ofd": a, "待核乙.ofd": a, "另册.ofd": b}))
+            window.open_path(archive)
+            for strict in (False, True):
+                window.exclude_duplicates.set(strict)
+                window.check_batch.invoke()
+                wait(window)
+                self.assertIn("价税合计 265.00 元", window.batch.review)
+                window.filter_status.set("重复号码")
+                window.filter_query.set("待核")
+                window._apply_filter()
+                self.assertEqual(len(window.filtered_rows), 2)
+                output = folder / "核对.xlsx"
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)):
+                    window.export_filtered.invoke()
+                wait(window)
+                rows = invoice_sheet_values(output)
+                self.assertEqual([r[12] for r in rows[1:]], ["106.00", "106.00", "212.00", None])
+                self.assertTrue(all("另有同号记录未导出" in r[13] for r in rows[1:3]))
+                self.assertIn("核对", str(rows[4]))
+                self.assertNotIn("仅排除一致副本", str(rows))
+                self.assertEqual(rows[3][0], "全表合计（排除 0 个重复文件）" if strict else "合计")
+                with zipfile.ZipFile(output) as book:
+                    strings = book.read("xl/sharedStrings.xml").decode()
+                    for hidden in ("另册.ofd", "仅在未选记录出现的测试单位"):
+                        self.assertNotIn(hidden, strings)
+                    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+                    items = ET.fromstring(book.read("xl/worksheets/sheet2.xml")).find(ns + "sheetData")
+                    self.assertEqual(len(items), 3, "two selected line items plus the header")
 
     @isolated_on_macos
     def test_failure_shortcut_uses_all_pages_and_does_not_leak_across_sources(self):

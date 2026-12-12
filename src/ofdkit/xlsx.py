@@ -21,7 +21,7 @@ from typing import IO, Any
 from unicodedata import east_asian_width
 from xml.sax.saxutils import escape
 
-from .batch import AMOUNT_LABELS, InvoiceFile, _summarize, item_names, problems
+from .batch import AMOUNT_LABELS, InvoiceFile, _duplicate_key, _summarize, item_names, problems
 from .invoice import Invoice, LineItem, parse_amount
 from .report import duplicate_review_notice
 
@@ -62,7 +62,14 @@ def write_invoices_xlsx(
     All files and line items stay in the workbook. When ``exclude_duplicates`` is set,
     totals are fixed for the whole report according to :func:`ofdkit.batch.summary`.
     """
-    sheets = [_invoice_sheet(results, exclude_duplicates), _item_sheet(results)]
+    _write_invoices_xlsx(results, target, exclude_duplicates=exclude_duplicates)
+
+
+def _write_invoices_xlsx(
+    results: Sequence[InvoiceFile], target: str | Path | IO[bytes], *, exclude_duplicates: bool,
+    partial_review: frozenset[tuple[str, str]] = frozenset(),
+) -> None:
+    sheets = [_invoice_sheet(results, exclude_duplicates, partial_review), _item_sheet(results)]
     _write_workbook(sheets, target)
 
 
@@ -94,11 +101,13 @@ _ITEM_COLUMNS: list[tuple[str, Callable[[LineItem], Any], str]] = [
 ]
 
 
-def _invoice_sheet(results: Sequence[InvoiceFile], exclude_duplicates: bool = False) -> _Sheet:
+def _invoice_sheet(
+    results: Sequence[InvoiceFile], exclude_duplicates: bool, partial_review: frozenset[tuple[str, str]],
+) -> _Sheet:
     header = ["序号", *(name for name, _, _ in _INVOICE_COLUMNS), "提醒", "文件"]
     kinds = [INTEGER, *(kind for _, _, kind in _INVOICE_COLUMNS), TEXT, TEXT]
     rows: list[tuple[list[_Cell], str | None]] = []
-    totals, actions = _summarize(results, exclude_duplicates=exclude_duplicates, for_report=True)
+    totals, actions = _summarize(results, exclude_duplicates=exclude_duplicates, for_report=True, partial_review=partial_review)
     action_notes = {
         "included": "重复组中计入合计的文件",
         "excluded": "重复文件，未计入合计",
@@ -116,7 +125,9 @@ def _invoice_sheet(results: Sequence[InvoiceFile], exclude_duplicates: bool = Fa
             fill = "attention"
         else:
             fill = "duplicate" if result.duplicate or action else None
-        if action == "review" or (exclude_duplicates and action is not None):
+        if action == "review" and _duplicate_key(result) in partial_review:
+            found.append("整批同号组需核对，另有同号记录未导出")
+        elif action == "review" or (exclude_duplicates and action is not None):
             found.append(action_notes[action])
         cells += [_Cell("；".join(found)), _Cell(result.file)]
         rows.append((cells, fill))
@@ -144,7 +155,7 @@ def _invoice_sheet(results: Sequence[InvoiceFile], exclude_duplicates: bool = Fa
             cells = [_Cell(None) for _ in header]
             cells[0] = _Cell(f"有 {totals['duplicate_review_groups']} 组同号文件需核对，暂保留其金额（见“提醒”一栏）", bold=True)
             rows.append((cells, None))
-        elif not exclude_duplicates and totals["duplicates"]:
+        elif not exclude_duplicates and (totals["duplicates"] or totals["duplicate_review_groups"]):
             cells = [_Cell(None) for _ in header]
             if totals["duplicate_review_groups"]:
                 # Keep the warning legible within column A even without text overflow.
