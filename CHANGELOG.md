@@ -5,6 +5,12 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- Return to the previous batch filters after checking read failures, including
+  after a rescan of the same source. A new source or a manual filter edit
+  discards the saved filters.
+
 ## [0.12.3] - 2026-12-13
 
 ### Fixed
