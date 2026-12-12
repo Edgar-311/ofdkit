@@ -833,6 +833,74 @@ class WindowTest(unittest.TestCase):
                         self.assertEqual("仅排除一致副本" in strings, count == 2)
 
     @isolated_on_macos
+    def test_save_key_uses_batch_filter_scope_not_hidden_rows_or_just_one_page(self):
+        from .test_batch import invoice_ofd
+
+        root, window, wait = self._open_window()
+        root.deiconify()
+        root.update()
+        root.focus_force()
+        root.update()
+        modifier = "Command" if root.tk.call("tk", "windowingsystem") == "aqua" else "Control"
+        key = f"<{modifier}-s>"
+        self.assertIn("_shortcut_save", root.bind(key))
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(desktop, "_BATCH_PAGE_SIZE", 1):
+            folder = Path(directory)
+            archive = folder / "合成.zip"
+            archive.write_bytes(zip_parts({
+                "核对甲.ofd": invoice_ofd("001", "106.00"), "核对乙.ofd": invoice_ofd("002", "53.00"), "坏件.ofd": b"",
+            }))
+            window.open_path(archive)
+            window.check_batch.invoke()
+            wait(window)
+
+            def export(name, expected_title, *, all_button=False):
+                output = folder / (name + ".xlsx")
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)) as dialog:
+                    if all_button:
+                        window.export_all.invoke()
+                    else:
+                        root.event_generate(key)
+                    dialog.assert_called_once()
+                    self.assertEqual(dialog.call_args.kwargs["title"], expected_title)
+                wait(window)
+                return [Path(r[14]).name for r in invoice_sheet_values(output)[1:] if r[14]]
+
+            all_names = {"核对甲.ofd", "核对乙.ofd", "坏件.ofd"}
+            window.only_read_failures.invoke()
+            self.assertEqual(export("按状态", "导出筛选结果"), ["坏件.ofd"])
+            self.assertEqual(set(export("显式全部", "导出全部记录", all_button=True)), all_names)
+            window.clear_filters.invoke()
+            window.filter_query.set("  核对  ")
+            # Save immediately: flush the pending search, and include page two.
+            self.assertEqual(set(export("按关键词", "导出筛选结果")), all_names - {"坏件.ofd"})
+            self.assertEqual(len(window.batch_table.get_children()), 1)
+            window.filter_query.set("无此记录")
+            with patch.object(desktop.filedialog, "asksaveasfilename") as dialog:
+                root.event_generate(key)
+                dialog.assert_not_called()
+            self.assertEqual(window.status.get(), "当前没有可以导出的记录。")
+            window.filter_query.set("   ")
+            self.assertEqual(set(export("无筛选", "导出全部记录")), all_names)
+
+            # Cross-file search has no save action; an independently opened OFD still saves its text.
+            window.tabs.select(window.cross_search.tab)
+            with patch.object(desktop.filedialog, "asksaveasfilename") as dialog:
+                root.event_generate(key)
+                dialog.assert_not_called()
+            source = folder / "单份.ofd"
+            source.write_bytes(OFDBuilder().build([[Text("当前文件文字", 10, 20)]]))
+            window.open_path(source)
+            wait(window)
+            output = folder / "单份.txt"
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)) as dialog:
+                root.event_generate(key)
+                self.assertEqual(dialog.call_args.kwargs["title"], "保存 OFD 文字")
+            wait(window)
+            self.assertEqual(output.read_text(encoding="utf-8"), "当前文件文字")
+
+    @isolated_on_macos
     def test_filtered_export_cannot_reclassify_a_partial_conflicting_group(self):
         from .test_batch import invoice_ofd
         from .test_invoice import DIGITAL_INVOICE_TAG, _values_page

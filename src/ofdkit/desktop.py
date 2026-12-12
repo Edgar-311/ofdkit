@@ -321,7 +321,8 @@ class _Window:
     def _shortcut_save(self, _event: tk.Event) -> str:
         tab = self.tabs.select()
         if tab == str(self.batch_tab):
-            self._choose_batch_destination()
+            filtered = self.filter_status.get() != FILTER_CHOICES[0] or bool(self.filter_query.get().strip())
+            self._choose_batch_destination(filtered=filtered)
         elif tab == str(self.reader_tab):
             self._choose_text_destination()
         return "break"
