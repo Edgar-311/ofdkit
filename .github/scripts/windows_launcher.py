@@ -37,14 +37,18 @@ def main() -> int:
                 return 2
             with TemporaryDirectory() as directory:
                 folder = Path(directory)
-                (folder / "普通样例.ofd").write_bytes(sample_resource().read_bytes())
+                standalone = folder / "普通样例.ofd"
+                standalone.write_bytes(sample_resource().read_bytes())
                 (folder / "样例下载.ZIP").write_bytes(sample_resource().read_bytes())
-                archive = folder / "手选.zip"
+                archive = folder / "另批" / "手选.zip"
+                archive.parent.mkdir()
+                # A long member label is never a path to create on disk.
+                member = "批量检查资料/" * 40 + "同名.ofd"
                 with ZipFile(archive, "w") as z, warnings.catch_warnings():
                     warnings.simplefilter("ignore", UserWarning)
                     z.writestr("说明.txt", b"synthetic note")
-                    z.writestr("同名.ofd", sample_resource().read_bytes())
-                    z.writestr("同名.ofd", b"not an OFD")  # Name-only lookup would choose this one.
+                    z.writestr(member, sample_resource().read_bytes())
+                    z.writestr(member, b"not an OFD")  # Name-only lookup would choose this one.
                 def wait_for_job():
                     end = time.monotonic() + 5
                     while window.busy and time.monotonic() < end:
@@ -52,7 +56,12 @@ def main() -> int:
                         time.sleep(0.01)
                     return not window.busy
 
-                for source, expected in ((folder, "普通样例.ofd"), (archive, "包内第 2 项")):
+                window.recursive.set(True)
+                for source, expected_path, expected in (
+                    (folder, standalone, standalone.name),
+                    (folder, archive, "包内第 2 项"),
+                    (archive, archive, "包内第 2 项"),
+                ):
                     if source == archive:
                         # A new ZIP must not inherit the previous folder's export scope.
                         window.filter_status.set("普通文档")
@@ -68,16 +77,19 @@ def main() -> int:
                     if source == folder and sum(row.file == "样例下载.ZIP" and "普通文档" in row.statuses
                                                 for row in window.filtered_rows) != 1:
                         return 2
-                    index = next(i for i, row in enumerate(window.filtered_rows) if row.local_source is not None)
+                    index = next(i for i, row in enumerate(window.filtered_rows)
+                                 if row.source_path == expected_path.absolute() and row.local_source is not None)
                     window.batch_table.selection_set(str(index))
                     root.update()
                     window.copy_source.invoke()
-                    expected_path = folder / "普通样例.ofd" if source == folder else archive
                     if copied != [str(expected_path.absolute())]:
                         return 2
                     window.open_selected.invoke()
                     if (not wait_for_job() or window.tabs.select() != str(window.reader_tab) or not window.preview
                             or expected not in (window.preview.batch_label or "") or window.preview.pages != sample.pages):
+                        return 2
+                    window.tabs.select(window.batch_tab)
+                    if window._selected_batch_row() is not window.filtered_rows[index]:
                         return 2
                 # A partial download must stay visible in the frozen app's failure list.
                 partial = folder / "未完成.zip"

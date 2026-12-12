@@ -267,9 +267,14 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
                   progress: Callable[[int, bool], None] | None = None) -> Batch:
     direct = {p: ScannedOFD.capture(p, preview_guard) for p in files
               if preview_guard is not None and p.suffix.lower() == ".ofd"}
+    # Keep outer ZIPs separate: a missing receipt must never open the whole
+    # archive as a document. Folder entries share the selected folder boundary.
+    archives = {p: ScannedOFD.capture(p, preview_guard) for p in files
+                if preview_guard is not None and p.suffix.lower() == ".zip"}
+    if explicit_zip is not None:
+        archives[explicit_zip] = ScannedOFD.capture(explicit_zip, PathGuard(directory))
     origins: list[Path] = []
-    archive = ScannedOFD.capture(explicit_zip, PathGuard(directory)) if explicit_zip is not None else None
-    members: list[ArchiveMember | None] | None = [] if archive is not None else None
+    members: list[ArchiveMember | None] | None = [] if any(archives.values()) else None
     count = 0
 
     def recorded() -> None:
@@ -287,6 +292,8 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
         for path, reason in zip_issues.items():
             results.append(InvoiceFile(str(path), error=reason))
             origins.append(path)
+            if members is not None:
+                members.append(None)
             recorded()
     if progress is not None:
         progress(len(results), True)  # Only now have all files and archive members been read.
@@ -301,14 +308,16 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
             result.invoice = replace(result.invoice, warnings=[*result.invoice.warnings, *extra])
     # Never offer a file that changed between discovery and completion of the batch read.
     stable = {p: ref for p, ref in direct.items() if ref is not None and ref.still_current()}
-    archive_stable = archive is not None and archive.still_current()
+    stable_archives = {p: ref for p, ref in archives.items() if ref is not None and ref.still_current()}
     rows = []
     for index, (result, origin) in enumerate(zip(results, origins, strict=True)):
         member = members[index] if members is not None else None
         source = stable.get(origin)
         unavailable = (origin in direct and source is None) or (explicit_zip is not None and member is None)
-        if member is not None and archive is not None:
-            if (archive_stable and archive.matches(member.archive_stat) and member.digest is not None
+        if member is not None:
+            # Origin is the real scanned input, not a name derived from the row label.
+            archive = stable_archives.get(origin)
+            if (archive is not None and archive.matches(member.archive_stat) and member.digest is not None
                     and result.error in (None, NO_INVOICE)):
                 source = replace(archive, member=member)
             else:

@@ -34,10 +34,11 @@ def practice_document(number):
     return OFDBuilder(custom_data={"发票号码": number, "价税合计": "3.00"}).build([[Text("测试文档", 10, 20)]])
 
 
-def make_review_zip(path):
+def make_review_zip(path, prefix=""):
     import warnings
     name = "甲/同名.ofd"
     def invoice(marker, amount):
+        marker = prefix + marker
         return OFDBuilder(custom_data={"发票号码": "0001", "价税合计": amount}).build(
             [[Text(marker, 10, 20)], [Text(marker + "第二页", 10, 20)]])
     with zipfile.ZipFile(path, "w") as archive, warnings.catch_warnings():
@@ -644,12 +645,19 @@ class DesktopTest(unittest.TestCase):
         outside.mkdir()
         (sub / "同名.ofd").write_bytes(practice_document("0001"))
         (outside / "同名.ofd").write_bytes(practice_document("0002"))
-        row, = desktop_data.scan_batch(allowed, True, "", False).rows
+        make_review_zip(sub / "本月.zip")
+        make_review_zip(outside / "本月.zip", "其他")
+        alias = self.root / "本批入口"
+        link_folder(allowed, alias, junction=sys.platform == "win32", test=self)
+        rows = desktop_data.scan_batch(alias, True, "", False).rows
+        selected = [r for r in rows if r.total in ("3.00", "79.50")]
+        self.assertEqual({r.total: r.preview().pages[0] for r in selected}, {"3.00": "测试文档", "79.50": "乙"})
         sub.rename(allowed / "旧目录")
         link_folder(outside, sub, junction=sys.platform == "win32", test=self)
         with patch.object(desktop_data, "read_preview", side_effect=AssertionError("no outside read")):
-            with self.assertRaises(PermissionError):
-                row.preview()
+            for row in selected:
+                with self.assertRaises(PermissionError):
+                    row.preview()
 
     def test_explicit_zip_uses_the_scanned_entry_not_its_name_or_row_order(self):
         from ofdkit import _sources
@@ -682,8 +690,83 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(archive.read_bytes(), original)
         self.assertEqual(list(self.root.iterdir()), [archive])
 
-        for other in (desktop_data.scan_batch(self.root, True, "", False), desktop_data.scan_invoice_sample("", False)):
-            self.assertTrue(all(r.local_source is None and r.archive_ordinal is None for r in other.rows))
+        sample = desktop_data.scan_invoice_sample("", False)
+        self.assertTrue(all(r.local_source is None and r.archive_ordinal is None for r in sample.rows))
+
+    def test_folder_zip_previews_bind_to_the_outer_path_and_the_scanned_entry(self):
+        from ofdkit import _sources, batch
+        nested = self.root / "另批"
+        nested.mkdir()
+        first, second = self.root / "本月.ZIP", nested / "本月.ZIP"
+        make_review_zip(first)
+        make_review_zip(second, "另批")
+        (self.root / "单独.ofd").write_bytes(practice_document("002"))
+        (self.root / "未完成.zip").write_bytes(first.read_bytes()[:16])
+        contents = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        top = desktop_data.scan_batch(self.root, False, "", False)
+        self.assertEqual(len(top.rows), 7)
+        self.assertNotIn(second, top.sources)
+        self.assertEqual(next(r for r in top.rows if r.total == "79.50").preview().pages, ("乙", "乙第二页"))
+        with patch.object(_sources, "_read_member", wraps=_sources._read_member) as read:
+            scanned = desktop_data.scan_batch(self.root, True, "", False)
+            self.assertEqual(read.call_count, 10)  # One payload read per entry, not a second pass for hashes.
+        self.assertEqual((len(scanned.rows), scanned.read_failures, scanned.unchecked_zips), (12, 3, 1))
+        for archive, prefix in ((first, ""), (second, "另批")):
+            rows = [r for r in scanned.rows if r.source_path == archive]
+            for amount, ordinal, marker in (("53.00", 3, "甲"), ("79.50", 5, "乙"), ("11.00", 6, "丙")):
+                row, = [r for r in rows if r.total == amount]
+                self.assertEqual(row.archive_ordinal, ordinal)
+                with patch.object(_sources, "_read_member", wraps=_sources._read_member) as read:
+                    preview = row.preview()
+                    self.assertEqual(read.call_count, 1)
+                self.assertEqual(preview.pages, (prefix + marker, prefix + marker + "第二页"))
+                self.assertIn(f"包内第 {ordinal} 项", preview.batch_label)
+                self.assertIsNone(preview.source)
+            self.assertEqual(next(r for r in rows if "普通文档" in r.statuses).preview().pages, ("普通材料",))
+        for row in desktop_data.select_batch_rows(scanned.rows, status="读取失败"):
+            self.assertIsNone(row.local_source)
+            with self.assertRaises(ValueError):
+                row.preview()
+        entry = next(r for r in scanned.rows if r.total == "79.50")
+        for limit in ("MAX_ARCHIVE_MEMBER_SIZE", "MAX_ENTRIES"):
+            with patch.object(_sources, limit, 2), self.assertRaises(ValueError):
+                entry.preview()
+        with patch.object(batch, "MAX_ARCHIVE_MEMBER_SIZE", 2):
+            limited = desktop_data.scan_batch(self.root, True, "", False)
+            self.assertEqual(limited.read_failures, 11)
+            self.assertTrue(all(r.local_source is None for r in limited.rows if "读取失败" in r.statuses))
+        self.assertEqual(contents, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+
+    def test_folder_zip_changes_invalidate_only_the_changed_archive(self):
+        import os
+        from ofdkit import _sources
+        first, second = self.root / "本月.zip", self.root / "另批.zip"
+        make_review_zip(first)
+        make_review_zip(second, "另批")
+        real_read = desktop_data.read_invoice_files
+
+        def retime_after_read(*args, **kwargs):
+            rows = real_read(*args, **kwargs)
+            stamp = first.stat().st_mtime_ns + 2_000_000_000
+            os.utime(first, ns=(stamp, stamp))
+            return rows
+
+        with patch.object(desktop_data, "read_invoice_files", side_effect=retime_after_read):
+            scanned = desktop_data.scan_batch(self.root, False, "", False)
+        rows = {r.source_path: r for r in scanned.rows if r.total == "79.50"}
+        self.assertIsNone(rows[first].local_source)
+        self.assertTrue(rows[first].local_unavailable)
+        self.assertEqual(rows[second].preview().pages[0], "另批乙")
+        second.rename(self.root / "旧.zip")
+        with patch.object(_sources, "_read_member", side_effect=AssertionError("no stale read")):
+            with self.assertRaises(OSError):
+                rows[second].preview()
+            make_review_zip(second, "新批")
+            with self.assertRaises(ValueError):
+                rows[second].preview()
+        refreshed = desktop_data.scan_batch(self.root, False, "", False)
+        new = next(r for r in refreshed.rows if r.source_path == second and r.total == "79.50")
+        self.assertEqual(new.preview().pages[0], "新批乙")
 
     def test_zip_must_match_the_scan_handle_and_the_scanned_content(self):
         import os
@@ -1057,6 +1140,55 @@ class WindowTest(unittest.TestCase):
             window.batch_table.selection_set("0")
             root.update()
             self.assertTrue(window.open_selected.instate(["disabled"]))
+
+    @isolated_on_macos
+    def test_folder_zip_button_keeps_filtered_page_and_opens_only_its_entry(self):
+        root, window, wait = self._open_window()
+        with tempfile.TemporaryDirectory() as directory, patch.object(desktop, "_BATCH_PAGE_SIZE", 1):
+            folder = Path(directory)
+            nested = folder / "另批"
+            nested.mkdir()
+            archive = nested / "本月.zip"
+            make_review_zip(folder / "本月.zip")
+            make_review_zip(archive, "另批")
+            with patch.object(desktop.filedialog, "askdirectory", return_value=str(folder)):
+                window.select_folder.invoke()
+            window.recursive.set(True)
+            window.check_batch.invoke()
+            wait(window)
+            batch = window.batch
+            self.assertEqual(len(batch.rows), 10)
+            window.filter_query.set("另批")
+            window.filter_status.set("重复号码")
+            window._sort_batch("amount")
+            window.next_batch.invoke()
+            window.next_batch.invoke()
+            item, = window.batch_table.get_children()
+            window.batch_table.selection_set(item)
+            root.update()
+            row = window._selected_batch_row()
+            self.assertEqual((row.source_path, row.total, row.archive_ordinal), (archive, "79.50", 5))
+            self.assertIn("包内第 5 项", window.row_detail.get("1.0", "end"))
+            window.open_selected.invoke()
+            wait(window)
+            self.assertEqual(window.tabs.select(), str(window.reader_tab))
+            self.assertEqual(window.preview.pages, ("另批乙", "另批乙第二页"))
+            self.assertIn("包内第 5 项", window.document_name.get())
+            self.assertTrue(window.export_current.instate(["disabled"]))
+            self.assertTrue(window.save_text.instate(["disabled"]))
+            self.assertEqual(window.recent_files, [])
+            window.tabs.select(window.batch_tab)
+            self.assertIs(window.batch, batch)
+            self.assertEqual((window.filter_query.get(), window.filter_status.get()), ("另批", "重复号码"))
+            self.assertEqual((window.sort_column, window.batch_page), ("amount", 2))
+            self.assertIs(window._selected_batch_row(), row)
+            archive.rename(nested / "已移动.zip")
+            window.open_selected.invoke()
+            wait(window)
+            self.assertIsNone(window.preview)
+            self.assertIn("重新检查", window.status.get())
+            self.assertIs(window._selected_batch_row(), row)
+            self.assertEqual(window.tabs.select(), str(window.batch_tab))
 
     @isolated_on_macos
     def test_mixed_batch_does_not_show_a_first_file_reference_in_either_order(self):
