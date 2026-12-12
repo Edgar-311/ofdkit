@@ -489,7 +489,8 @@ def save_batch(batch: Batch, destination: Path, rows: Sequence[BatchRow] | None 
         if suffix == ".xlsx":
             partial_review = _partial_review(batch, results) if rows is not None else frozenset()
             _write_invoices_xlsx(results, stream, exclude_duplicates=batch.exclude_duplicates,
-                                 partial_review=partial_review, partial_batch=len(results) < len(batch.results))
+                                 partial_review=partial_review, partial_batch=len(results) < len(batch.results),
+                                 unchecked_nested_zips=batch.has_nested_zips)
         else:
             text = io.TextIOWrapper(stream, newline="", encoding="utf-8-sig")
             try:

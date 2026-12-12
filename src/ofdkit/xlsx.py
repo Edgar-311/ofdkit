@@ -68,8 +68,10 @@ def write_invoices_xlsx(
 def _write_invoices_xlsx(
     results: Sequence[InvoiceFile], target: str | Path | IO[bytes], *, exclude_duplicates: bool,
     partial_review: frozenset[tuple[str, str]] = frozenset(), partial_batch: bool = False,
+    unchecked_nested_zips: bool = False,
 ) -> None:
-    sheets = [_invoice_sheet(results, exclude_duplicates, partial_review, partial_batch), _item_sheet(results)]
+    sheets = [_invoice_sheet(results, exclude_duplicates, partial_review, partial_batch, unchecked_nested_zips),
+              _item_sheet(results)]
     _write_workbook(sheets, target)
 
 
@@ -110,7 +112,7 @@ def _total_value(totals: dict[str, Any], field: str) -> str | None:
 
 def _invoice_sheet(
     results: Sequence[InvoiceFile], exclude_duplicates: bool, partial_review: frozenset[tuple[str, str]],
-    partial_batch: bool,
+    partial_batch: bool, unchecked_nested_zips: bool,
 ) -> _Sheet:
     header = ["序号", *(name for name, _, _ in _INVOICE_COLUMNS), "提醒", "文件"]
     kinds = [INTEGER, *(kind for _, _, kind in _INVOICE_COLUMNS), TEXT, TEXT]
@@ -148,8 +150,10 @@ def _invoice_sheet(
             bold=True,
         )
         # Keep the export scope next to the amounts, outside Excel's filter, without disclosing hidden rows.
-        scope = "仅含筛选结果，非整批；" if partial_batch else ""
-        cells[header.index("提醒")] = _Cell(scope + "空白=无可计入数值")
+        scope = ["内层 ZIP 未展开"] if unchecked_nested_zips else []
+        if partial_batch:
+            scope.append("仅含筛选结果，非整批")
+        cells[header.index("提醒")] = _Cell("；".join([*scope, "空白=无可计入数值"]))
         for field, name in AMOUNT_LABELS.items():
             index = money[name]
             column = _column_letter(index)
