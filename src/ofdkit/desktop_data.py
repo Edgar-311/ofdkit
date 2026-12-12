@@ -18,7 +18,7 @@ from typing import BinaryIO, Literal
 from ._guard import PathGuard
 from ._sources import ArchiveMember
 from .batch import (
-    COLUMNS, NO_INVOICE, InvoiceFile, _duplicate_key, _summarize, check_buyer, find_ofd_files, invoice_row,
+    COLUMNS, NO_INVOICE, InvoiceFile, _duplicate_key, _folder_files, _summarize, check_buyer, find_ofd_files, invoice_row,
     problems, read_invoice_files,
 )
 from .document import OFDDocument
@@ -193,10 +193,12 @@ class Batch:
     rows: tuple[BatchRow, ...]
     read_failures: int
     review_group_sizes: dict[tuple[str, str], int]
+    unchecked_zips: int = 0
 
     @property
     def count_text(self) -> str:
-        return f"整批 {len(self.rows)} 条，读取失败 {self.read_failures} 条"
+        text = f"整批 {len(self.rows)} 条，读取失败 {self.read_failures} 条"
+        return text + (f"（含 {self.unchecked_zips} 个未能检查的 ZIP）" if self.unchecked_zips else "")
 
 
 def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | None = None, *,
@@ -230,16 +232,21 @@ def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bo
                progress: Callable[[int, bool], None] | None = None) -> Batch:
     folder = source.is_dir()
     guard = PathGuard(source) if folder else None
-    files, missing = find_ofd_files([source], recursive)
-    if missing:
-        raise ValueError(f"找不到 {missing[0]}。请重新选择。")
-    if not files:
+    zip_issues: dict[Path, str] = {}
+    if folder:
+        files = _folder_files(source, recursive, zip_issues=zip_issues)
+    else:
+        files, missing = find_ofd_files([source], recursive)
+        if missing:
+            raise ValueError(f"找不到 {missing[0]}。请重新选择。")
+    if not files and not zip_issues:
         hint = "可以勾选“包含子文件夹”后重新检查。" if not recursive else ""
         raise ValueError(f"这个文件夹里没有找到 OFD 文件。{hint}")
 
     explicit_zip = not folder and source.suffix.lower() == ".zip"
     return _review_files(files, source if folder else source.parent, buyer, exclude_duplicates,
-                         preview_guard=guard, explicit_zip=source if explicit_zip else None, progress=progress)
+                         preview_guard=guard, explicit_zip=source if explicit_zip else None,
+                         zip_issues=zip_issues, progress=progress)
 
 
 def review_one_file(source: Path) -> Batch:
@@ -251,6 +258,7 @@ def review_one_file(source: Path) -> Batch:
 
 def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplicates: bool, *,
                   preview_guard: PathGuard | None = None, explicit_zip: Path | None = None,
+                  zip_issues: dict[Path, str] | None = None,
                   progress: Callable[[int, bool], None] | None = None) -> Batch:
     direct = {p: ScannedOFD.capture(p, preview_guard) for p in files
               if preview_guard is not None and p.suffix.lower() == ".ofd"}
@@ -267,6 +275,14 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
 
     results = read_invoice_files(files, origins=origins, archive_members=members,
                                  on_record=recorded if progress is not None else None)
+    # A failed folder probe is one archive, not a guessed number of invoices.
+    # Keep its path protected on export, without reopening it or reading members.
+    if zip_issues:
+        files = [*files, *zip_issues]
+        for path, reason in zip_issues.items():
+            results.append(InvoiceFile(str(path), error=reason))
+            origins.append(path)
+            recorded()
     if progress is not None:
         progress(len(results), True)  # Only now have all files and archive members been read.
     if buyer:
@@ -298,7 +314,11 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
     # Keep the full-scan verdict, not a chosen representative or an amount from hidden rows.
     review_sizes = Counter(key for i, action in actions.items()
                            if action == "review" and (key := _duplicate_key(results[i])) is not None)
-    return Batch(files, results, exclude_duplicates, summary_text(totals), tuple(rows), totals["errors"], review_sizes)
+    review = summary_text(totals)
+    if zip_issues:
+        review += f"\n有 {len(zip_issues)} 个 ZIP 无法确认内容，未计入金额。点“只看读取失败”查看文件位置。"
+    return Batch(files, results, exclude_duplicates, review, tuple(rows), totals["errors"], review_sizes,
+                 unchecked_zips=len(zip_issues) if zip_issues else 0)
 
 
 def scan_invoice_sample(buyer: str, exclude_duplicates: bool) -> Batch:
