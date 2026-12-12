@@ -5,6 +5,14 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-12
+
+### Added
+
+- Desktop batch review can copy the selected record's original OFD or outer
+  ZIP path, including failed downloads. The button copies the scan-time path
+  only on request, without opening files or changing export labels.
+
 ## [0.9.5] - 2026-12-12
 
 ### Fixed
@@ -285,7 +293,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.6...HEAD
+[0.9.6]: https://github.com/Edgar-311/ofdkit/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/Edgar-311/ofdkit/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/Edgar-311/ofdkit/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/Edgar-311/ofdkit/compare/v0.9.2...v0.9.3

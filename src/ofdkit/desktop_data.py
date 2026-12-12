@@ -172,6 +172,9 @@ class BatchRow:
     local_source: ScannedOFD | None = None
     local_unavailable: bool = False
     archive_ordinal: int | None = None
+    # Scan-time address for copying only. Never infer it from a ZIP member label
+    # or use it instead of the checks in ScannedOFD for opening a document.
+    source_path: Path | None = None
 
     @property
     def label(self) -> str:
@@ -202,7 +205,8 @@ class Batch:
 
 
 def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | None = None, *,
-               local_unavailable: bool = False, archive_ordinal: int | None = None) -> BatchRow:
+               local_unavailable: bool = False, archive_ordinal: int | None = None,
+               source_path: Path | None = None) -> BatchRow:
     invoice = result.invoice
     path = Path(result.file)
     label = str(path.relative_to(directory)) if path.is_relative_to(directory) else str(path)
@@ -225,7 +229,8 @@ def _batch_row(result: InvoiceFile, directory: Path, local_source: ScannedOFD | 
     buyer = (invoice.buyer.name or "") if invoice else ""
     total = (invoice.total_amount or "") if invoice else ""
     key = "\n".join((label, number, seller, buyer, issue_date, total, *messages, *statuses)).casefold()
-    return BatchRow(result, label, issue_date, number, seller, buyer, total, parse_amount(total), messages, tuple(statuses), key, local_source, local_unavailable, archive_ordinal)
+    return BatchRow(result, label, issue_date, number, seller, buyer, total, parse_amount(total),
+                    messages, tuple(statuses), key, local_source, local_unavailable, archive_ordinal, source_path)
 
 
 def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bool, *,
@@ -309,7 +314,8 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
             else:
                 unavailable = True
         rows.append(_batch_row(result, directory, source, local_unavailable=unavailable,
-                               archive_ordinal=member.ordinal if member is not None else None))
+                               archive_ordinal=member.ordinal if member is not None else None,
+                               source_path=origin.absolute() if preview_guard is not None or explicit_zip is not None else None))
     totals, actions = _summarize(results, exclude_duplicates=exclude_duplicates, for_report=True)
     # Keep the full-scan verdict, not a chosen representative or an amount from hidden rows.
     review_sizes = Counter(key for i, action in actions.items()

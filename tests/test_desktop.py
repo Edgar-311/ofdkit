@@ -186,6 +186,46 @@ class DesktopTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             desktop_data.scan_batch(empty, False, "", False, progress=lambda *_: self.fail("no records"))
 
+    def test_batch_source_path_is_the_scanned_file_not_the_display_or_export_label(self):
+        import hashlib
+
+        files = self.root / "递归 批次"
+        left, right = files / "甲", files / "乙.zip"
+        left.mkdir(parents=True)
+        right.mkdir()
+        standalone = right / "单份.ofd"
+        standalone.write_bytes(practice_document("0001"))
+        archives = (left / "本月.zip", right / "本月.zip")
+        for archive in archives:
+            archive.write_bytes(zip_parts({"子目录/同名.ofd": practice_document("0002"), "子目录/坏件.ofd": b""}))
+        partial = left / "未完成.ZIP"
+        partial.write_bytes(archives[0].read_bytes()[:16])
+        originals = {p: hashlib.sha256(p.read_bytes()).digest() for p in (standalone, *archives, partial)}
+
+        batch = desktop_data.scan_batch(files, True, "", False)
+        self.assertEqual(len(batch.rows), 6)
+        expected = {standalone: standalone, partial: partial}
+        for archive in archives:
+            for name in ("同名.ofd", "坏件.ofd"):
+                expected[archive / "子目录" / name] = archive
+        for row in desktop_data.select_batch_rows(batch.rows, sort="file", reverse=True):
+            self.assertEqual(row.source_path, expected[Path(row.result.file)].absolute())
+        failures = desktop_data.select_batch_rows(batch.rows, status="读取失败")
+        self.assertEqual({r.source_path for r in failures}, {*archives, partial})
+        for archive in (*archives, partial):
+            explicit = desktop_data.scan_batch(archive, False, "", False)
+            self.assertTrue(explicit.rows)
+            self.assertTrue(all(r.source_path == archive.absolute() for r in explicit.rows))
+        self.assertTrue(all(r.source_path is None for r in desktop_data.scan_invoice_sample("", False).rows))
+        # Both exports still carry the member location, not just the enclosing ZIP.
+        labels = {str(label) for label in expected}
+        xlsx = desktop_data.save_batch(batch, self.root / "复核.xlsx")
+        self.assertEqual({r[14] for r in invoice_sheet_values(xlsx)[1:] if r[14]}, labels)
+        csv_path = desktop_data.save_batch(batch, self.root / "复核.csv")
+        with csv_path.open(encoding="utf-8-sig", newline="") as stream:
+            self.assertEqual({r["file"] for r in csv.DictReader(stream)}, labels)
+        self.assertEqual(originals, {p: hashlib.sha256(p.read_bytes()).digest() for p in originals})
+
     def test_incomplete_folder_zip_is_one_failure_not_an_invoice_or_a_zero(self):
         from .test_batch import invoice_ofd
         from ofdkit.batch import find_ofd_files, read_invoices
@@ -1021,6 +1061,111 @@ class WindowTest(unittest.TestCase):
                     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
                     items = ET.fromstring(book.read("xl/worksheets/sheet2.xml")).find(ns + "sheetData")
                     self.assertEqual(len(items), 3, "two selected line items plus the header")
+
+    @isolated_on_macos
+    def test_copy_source_button_tracks_the_selected_row_without_opening_it(self):
+        root, window, wait = self._open_window()
+        with (tempfile.TemporaryDirectory() as directory, patch.object(desktop, "_BATCH_PAGE_SIZE", 1),
+              patch.object(root, "clipboard_clear") as clear, patch.object(root, "clipboard_append") as append):
+            folder = Path(directory)
+            for sub in ("甲", "乙"):
+                (folder / sub).mkdir()
+                (folder / sub / "本月.zip").write_bytes(zip_parts({
+                    "内部/同名.ofd": practice_document("0001"), "内部/坏件.ofd": b"",
+                }))
+            single = folder / "独立 文件.ofd"
+            single.write_bytes(practice_document("0002"))
+            window.open_path(folder)
+            window.recursive.set(True)
+            window.check_batch.invoke()
+            self.assertTrue(window.copy_source.instate(["disabled"]))
+            wait(window)
+            window.only_read_failures.invoke()
+            window._sort_batch("file")
+            window._sort_batch("file")
+            self.assertTrue(window.copy_source.instate(["disabled"]))
+            self.assertEqual(len(window.filtered_rows), 2)
+
+            def select_visible():
+                item, = window.batch_table.get_children()
+                window.batch_table.selection_set(item)
+                root.update()
+
+            def copy(path):
+                clear.assert_not_called()
+                append.assert_not_called()
+                self.assertTrue(window.copy_source.instate(["!disabled"]))
+                selected = window.batch_table.selection()
+                window.copy_source.invoke()
+                clear.assert_called_once_with()
+                append.assert_called_once_with(str(path.absolute()))
+                self.assertEqual(window.batch_table.selection(), selected)
+                self.assertEqual(window.tabs.select(), str(window.batch_tab))
+                self.assertIn("已复制扫描时", window.status.get())
+                self.assertIn("外层 ZIP" if path.suffix == ".zip" else "OFD 文件", window.status.get())
+                clear.reset_mock()
+                append.reset_mock()
+
+            for index, sub in enumerate(sorted(("甲", "乙"), reverse=True)):
+                if index:
+                    window.next_batch.invoke()
+                    self.assertTrue(window.copy_source.instate(["disabled"]))
+                select_visible()
+                self.assertTrue(window.open_selected.instate(["disabled"]))
+                self.assertIn("坏件.ofd", window.row_detail.get("1.0", "end"))
+                copy(folder / sub / "本月.zip")
+
+            window.clear_filters.invoke()
+            window.filter_query.set("独立 文件")
+            self.assertTrue(window.copy_source.instate(["disabled"]))
+            window.copy_source.invoke()  # Do not copy the previous page while the filter is pending.
+            window._apply_filter()
+            select_visible()
+            copy(single)
+            selected = window.batch_table.selection()
+            for operation in (clear, append):
+                operation.side_effect = desktop.tk.TclError("clipboard busy")
+                window.copy_source.invoke()
+                self.assertIn("未能复制", window.status.get())
+                self.assertEqual(window.batch_table.selection(), selected)
+                operation.side_effect = None
+                clear.reset_mock()
+                append.reset_mock()
+            copy(single)
+            window.filter_query.set("")
+            archive = folder / "甲" / "本月.zip"
+            window.open_path(archive)
+            self.assertTrue(window.copy_source.instate(["disabled"]))
+            window.check_batch.invoke()
+            wait(window)
+            window.filter_query.set("同名")
+            window._apply_filter()
+            select_visible()
+            archive.write_bytes(zip_parts({"其他.ofd": practice_document("0003")}))
+            copy(archive)
+            self.assertIn("可能已移动或更换", window.status.get())
+            window.open_selected.invoke()
+            wait(window)
+            self.assertIn("未打开", window.status.get())
+            self.assertIsNone(window.preview)
+            with tempfile.TemporaryDirectory() as transient:
+                expired = Path(transient) / "临时.zip"
+                expired.write_bytes(b"")
+                window.filter_query.set("")
+                window.open_path(expired)
+                window.check_batch.invoke()
+                wait(window)
+                select_visible()
+            self.assertFalse(expired.exists())
+            copy(expired)
+            self.assertIn("可能已移动或更换", window.status.get())
+            window.try_invoice_sample.invoke()
+            wait(window)
+            select_visible()
+            self.assertTrue(window.copy_source.instate(["disabled"]))
+            window.copy_source.invoke()
+            clear.assert_not_called()
+            append.assert_not_called()
 
     @isolated_on_macos
     def test_folder_zip_failure_can_be_found_exported_and_rechecked(self):

@@ -22,6 +22,10 @@ def main() -> int:
         root = tkinter.Tk()
         try:
             root.withdraw()
+            # Exercise the packaged button without touching the system clipboard.
+            copied = []
+            root.clipboard_clear = copied.clear
+            root.clipboard_append = copied.append
             window = _Window(root)
             sample = sample_preview()
             window._preview_ready(sample)
@@ -55,6 +59,10 @@ def main() -> int:
                     index = next(i for i, row in enumerate(window.filtered_rows) if row.local_source is not None)
                     window.batch_table.selection_set(str(index))
                     root.update()
+                    window.copy_source.invoke()
+                    expected_path = folder / "普通样例.ofd" if source == folder else archive
+                    if copied != [str(expected_path.absolute())]:
+                        return 2
                     window.open_selected.invoke()
                     if (not wait_for_job() or window.tabs.select() != str(window.reader_tab) or not window.preview
                             or expected not in (window.preview.batch_label or "") or window.preview.pages != sample.pages):
@@ -68,6 +76,12 @@ def main() -> int:
                     return 2
                 window.only_read_failures.invoke()
                 if [row.file for row in window.filtered_rows].count(partial.name) != 1:
+                    return 2
+                window.batch_table.selection_set(str(next(i for i, row in enumerate(window.filtered_rows)
+                                                          if row.file == partial.name)))
+                root.update()
+                window.copy_source.invoke()
+                if copied != [str(partial.absolute())]:
                     return 2
                 report = save_batch(batch, folder / "样例.xlsx")
                 with ZipFile(report) as workbook:
