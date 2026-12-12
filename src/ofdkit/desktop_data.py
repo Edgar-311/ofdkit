@@ -28,7 +28,7 @@ from .invoice import parse_amount
 from .markdown import escape
 from .page_range import parse_page_range
 from .report import summary_text
-from .review import _spreadsheet_safe, finding_text, review_invoices
+from .review import _date as _review_date, _spreadsheet_safe, finding_text, review_invoices
 from .xlsx import _write_invoices_xlsx
 
 
@@ -109,6 +109,8 @@ def save_text(preview: Preview, destination: Path, page_spec: str = "") -> Path:
 
 BatchColumn = Literal["status", "date", "number", "seller", "amount", "file"]
 FILTER_CHOICES = ("全部记录", "有提醒", "重复号码", "购买方不符", "数据提醒", "普通文档", "读取失败", "无提醒")
+ALL_MONTHS = "全部月份"
+UNKNOWN_MONTH = "缺失或无效"
 _REVIEW_WARNING_CODES = frozenset((
     "date_missing", "date_invalid", "number_missing",
     "line_amount_incomplete", "line_amount_mismatch", "line_tax_incomplete", "line_tax_mismatch",
@@ -179,6 +181,12 @@ class BatchRow:
     @property
     def label(self) -> str:
         return "、".join(self.statuses) or "无提醒"
+
+    @property
+    def issue_month(self) -> str | None:
+        if self.result.invoice is None:  # Ordinary documents and read failures are not undated invoices.
+            return None
+        return self.date[:7] if _review_date(self.date) is not None else UNKNOWN_MONTH
 
     def preview(self) -> Preview:
         if self.local_source is None:
@@ -348,8 +356,16 @@ def scan_invoice_sample(buyer: str, exclude_duplicates: bool) -> Batch:
     return replace(batch, rows=tuple(_batch_row(result, Path(".")) for result in batch.results))
 
 
+def month_choices(rows: Sequence[BatchRow]) -> tuple[str, ...]:
+    """Offer months from the whole scan, independent of the other filters."""
+    months = {month for row in rows if (month := row.issue_month) is not None}
+    unknown = (UNKNOWN_MONTH,) if UNKNOWN_MONTH in months else ()
+    return (ALL_MONTHS, *sorted(months - {UNKNOWN_MONTH}, reverse=True), *unknown)
+
+
 def select_batch_rows(
-    rows: Sequence[BatchRow], *, status: str = "全部记录", query: str = "", sort: BatchColumn | None = None, reverse: bool = False
+    rows: Sequence[BatchRow], *, status: str = "全部记录", query: str = "", month: str = ALL_MONTHS,
+    sort: BatchColumn | None = None, reverse: bool = False,
 ) -> list[BatchRow]:
     """Filter without changing batch findings. Blank or invalid amounts/dates sort last."""
     needle = query.strip().casefold()
@@ -363,7 +379,8 @@ def select_batch_rows(
             return not row.messages
         return status in row.statuses
 
-    filtered = [row for row in rows if status_matches(row) and needle in row.search_key]
+    filtered = [row for row in rows if status_matches(row) and needle in row.search_key
+                and (month == ALL_MONTHS or row.issue_month == month)]
     if sort is None:
         return filtered
 

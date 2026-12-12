@@ -26,6 +26,8 @@ A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese 
   Desktop search finds text across an OFD file, folder or ZIP and shows page and line references.
 - 用桌面窗口逐页读 OFD 文字，导出当前一份发票的数据（v0.7.0 起），或把整个发票文件夹、ZIP 汇总到 Excel。文件在本机处理。
   Read OFD text page by page; export the current invoice, a folder, or a ZIP from the local desktop window.
+- 一批发票跨了几个月？在“批量复核”里选“开票月份”，再点“导出筛选结果…”。月份只看有效的开票日期，不看文件名或 ZIP 名。
+  Filter a batch by invoice issue month before exporting it. Only valid issue dates count, not file or ZIP names.
 - 批量复核时，选中一条 ZIP 里的记录，点“查看所选原文”。从 v0.10.0 起，检查文件夹时找到的 ZIP 也能直接查看，不必解压或换批，返回后仍停在原来的筛选和所选行。
   Preview the selected OFD inside a ZIP found in a folder scan, then return to the same filtered row without extracting files or changing batches.
 - 看发票：一条命令显示发票号码、日期、购买方、销售方、金额和明细。

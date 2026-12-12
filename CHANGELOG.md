@@ -5,6 +5,16 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-12
+
+### Added
+
+- Desktop batch review can now filter by invoice issue month, separately
+  from the keyword and status filters. Only valid invoice dates determine
+  a month. Missing or invalid invoice dates have a separate option.
+  Rechecking the same source keeps the selection even if it now matches
+  nothing. Export All and the Excel and CSV formats are unchanged.
+
 ## [0.10.0] - 2026-12-12
 
 ### Added
@@ -342,7 +352,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Edgar-311/ofdkit/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Edgar-311/ofdkit/compare/v0.9.10...v0.10.0
 [0.9.10]: https://github.com/Edgar-311/ofdkit/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/Edgar-311/ofdkit/compare/v0.9.8...v0.9.9

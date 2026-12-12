@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .desktop_data import (
+    ALL_MONTHS,
     FILTER_CHOICES,
     Batch,
     BatchColumn,
@@ -19,6 +20,7 @@ from .desktop_data import (
     Preview,
     TextHit,
     find_preview,
+    month_choices,
     read_preview,
     review_one_file,
     sample_preview,
@@ -233,16 +235,34 @@ class _Window:
 
         filters = ttk.Frame(tab)
         filters.pack(fill="x", pady=(0, 5))
-        ttk.Label(filters, text="筛选状态").pack(side="left", padx=(0, 5))
+        filters.columnconfigure(1, weight=1)
+        choices = ttk.Frame(filters)
+        choices.grid(row=0, column=0, sticky="w")
+        ttk.Label(choices, text="筛选状态").pack(side="left", padx=(0, 5))
         self.filter_status = tk.StringVar(value=FILTER_CHOICES[0])
-        self.filter_combo = ttk.Combobox(filters, textvariable=self.filter_status, values=FILTER_CHOICES, state="readonly", width=12)
+        self.filter_combo = ttk.Combobox(choices, textvariable=self.filter_status, values=FILTER_CHOICES, state="readonly", width=12)
         self.filter_combo.pack(side="left", padx=(0, 9))
-        self.only_read_failures = self._button(filters, "只看读取失败", self._show_read_failures)
-        ttk.Label(filters, text="筛选关键词").pack(side="left", padx=(0, 5))
+        ttk.Label(choices, text="开票月份").pack(side="left", padx=(0, 5))
+        self.filter_month = tk.StringVar(value=ALL_MONTHS)
+        self.month_combo = ttk.Combobox(choices, textvariable=self.filter_month, values=(ALL_MONTHS,), state="readonly", width=11)
+        self.month_combo.pack(side="left", padx=(0, 9))
+        keywords = ttk.Frame(filters)
+        keywords.grid(row=0, column=1, sticky="ew")
+        self.only_read_failures = self._button(keywords, "只看读取失败", self._show_read_failures)
+        ttk.Label(keywords, text="筛选关键词").pack(side="left", padx=(0, 5))
         self.filter_query = tk.StringVar()
-        self.filter_entry = ttk.Entry(filters, textvariable=self.filter_query)
+        self.filter_entry = ttk.Entry(keywords, textvariable=self.filter_query, width=10)
         self.filter_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.clear_filters = self._button(filters, "清除筛选", self._reset_filters)
+        self.clear_filters = self._button(keywords, "清除筛选", self._reset_filters)
+
+        def fit_filters(event: tk.Event) -> None:
+            # Wrap instead of losing the keyword or clear controls in narrow windows.
+            if event.width < choices.winfo_reqwidth() + keywords.winfo_reqwidth():
+                keywords.grid(row=1, column=0, columnspan=2)
+            else:
+                keywords.grid(row=0, column=1, columnspan=1)
+
+        filters.bind("<Configure>", fit_filters)
 
         self.batch_table = self._table(tab, _BATCH_COLUMNS, height=7, horizontal=True)
         self.batch_table.bind("<<TreeviewSelect>>", self._show_selected_row)
@@ -260,7 +280,7 @@ class _Window:
         self._filter_timer: str | None = None
         for option in (self.recursive, self.buyer, self.exclude_duplicates):
             option.trace_add("write", self._clear_batch)
-        for option in (self.filter_status, self.filter_query):
+        for option in (self.filter_status, self.filter_query, self.filter_month):
             option.trace_add("write", self._schedule_filter)
 
     @staticmethod
@@ -321,7 +341,8 @@ class _Window:
         return "break"
 
     def _batch_filtered(self) -> bool:
-        return self.filter_status.get() != FILTER_CHOICES[0] or bool(self.filter_query.get().strip())
+        return (self.filter_status.get() != FILTER_CHOICES[0] or self.filter_month.get() != ALL_MONTHS
+                or bool(self.filter_query.get().strip()))
 
     def _shortcut_save(self, _event: tk.Event) -> str:
         tab = self.tabs.select()
@@ -655,6 +676,8 @@ class _Window:
 
     def _batch_ready(self, batch: Batch) -> None:
         self.batch = batch
+        # Update the menu, not the selection. A month absent after a recheck must still match nothing.
+        self.month_combo.configure(values=month_choices(batch.rows))
         self._apply_filter()
         notice, self._scope_notice = self._scope_notice, ""
         if self._options_before_sample is not None:
@@ -666,11 +689,13 @@ class _Window:
         if self.busy or self.batch is None or not self.batch.read_failures:
             return
         self.filter_query.set("")
+        self.filter_month.set(ALL_MONTHS)
         self.filter_status.set("读取失败")
         self._apply_filter()
 
     def _reset_filters(self) -> None:
         self.filter_status.set(FILTER_CHOICES[0])
+        self.filter_month.set(ALL_MONTHS)
         self.filter_query.set("")
 
     def _schedule_filter(self, *_: str) -> None:
@@ -685,7 +710,7 @@ class _Window:
             self._filter_timer = None
         self.filtered_rows = select_batch_rows(
             self.batch.rows if self.batch else (), status=self.filter_status.get(), query=self.filter_query.get(),
-            sort=self.sort_column, reverse=self.sort_reverse,
+            month=self.filter_month.get(), sort=self.sort_column, reverse=self.sort_reverse,
         )
         self.batch_page = 0
         self._render_batch_page()
@@ -720,7 +745,11 @@ class _Window:
         if self.batch is None:
             self.batch_count.set("检查后可查看记录")
         elif not visible:
-            self.batch_count.set(f"{self.batch.count_text}。未找到符合筛选条件的记录。")
+            month = self.filter_month.get()
+            if month != ALL_MONTHS:
+                self.batch_count.set(f"开票月份：{month}，匹配 0 条。{self.batch.count_text}。")
+            else:
+                self.batch_count.set(f"{self.batch.count_text}。未找到符合筛选条件的记录。")
         else:
             self.batch_count.set(f"{self.batch.count_text}。匹配 {len(self.filtered_rows)} 条，显示第 {start + 1}–{start + len(visible)} 条。")
         self._display(self.row_detail, "选中一行可查看来源、金额和提醒。")
@@ -920,7 +949,7 @@ class _Window:
             (self.duplicate_toggle, active), (self.buyer_entry, active),
             (self.check_batch, active and (self.source is not None or self._options_before_sample is not None)),
             (self.export_all, batch), (self.export_filtered, batch and bool(self.filtered_rows)), (self.show_summary, batch),
-            (self.filter_combo, batch), (self.filter_entry, batch), (self.clear_filters, batch),
+            (self.filter_combo, batch), (self.month_combo, batch), (self.filter_entry, batch), (self.clear_filters, batch),
             (self.only_read_failures, active and self.batch is not None and self.batch.read_failures > 0),
             (self.previous_batch, batch and self.batch_page > 0),
             (self.next_batch, batch and (self.batch_page + 1) * _BATCH_PAGE_SIZE < len(self.filtered_rows)),

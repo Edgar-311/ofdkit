@@ -18,6 +18,16 @@ from ._native_tk import isolated_on_macos
 from .ofdbuilder import OFDBuilder, Text, zip_parts
 
 
+def dated_document(number, day, amount="1.00"):
+    date_tag = f"<IssueDate>{day}</IssueDate>" if day else ""
+    tag = (f"<root><InvoiceNo>{number}</InvoiceNo>{date_tag}"
+           f"<TaxExclusiveTotalAmount>{amount}</TaxExclusiveTotalAmount><TaxTotalAmount>0.00</TaxTotalAmount>"
+           f"<TaxInclusiveTotalAmount>{amount}</TaxInclusiveTotalAmount><GoodsInfos><GoodsInfo>"
+           f"<Item>测试项{number}</Item><Amount>{amount}</Amount><TaxAmount>0.00</TaxAmount>"
+           "</GoodsInfo></GoodsInfos></root>")
+    return OFDBuilder().build([[Text("普通测试文档", 10, 20)]], custom_tag=tag)
+
+
 def mixed_archive():
     """250 readable fixtures of mixed types, followed by an unreadable 251st file."""
     ordinary = OFDBuilder().build([[Text("普通练习文档", 10, 20)]])
@@ -486,6 +496,63 @@ class DesktopTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             desktop_data.save_text(preview, target, "9")
         self.assertIn("第二页", target.read_text(encoding="utf-8"))
+
+    def test_issue_month_uses_valid_dates_not_the_archive_name_or_other_filters(self):
+        source = self.root / "2026-01-汇总.zip"
+        days = ("2025-12-31", "2026年1月1日", "20260131", "2026/2/1", "2026-01-32", None,
+                "2024-02-29", "2025-02-29", "2025-12-01", "2025-01-02")
+        docs = {f"样例{i}.ofd": dated_document(f"{i:02}", day) for i, day in enumerate(days)}
+        docs.update({"说明.ofd": OFDBuilder().build([[Text("普通材料", 10, 20)]]), "未完成.ofd": b""})
+        source.write_bytes(zip_parts(docs))
+        batch = desktop_data.scan_batch(source, False, "", False)
+        self.assertEqual(desktop_data.month_choices(batch.rows),
+                         ("全部月份", "2026-02", "2026-01", "2025-12", "2025-01", "2024-02", "缺失或无效"))
+
+        def numbers(month, **filters):
+            return [r.number for r in desktop_data.select_batch_rows(batch.rows, month=month, **filters)]
+
+        self.assertEqual(len(numbers("全部月份", query="2026-01")), 12)
+        self.assertEqual(numbers("2026-01", query="2026-01", sort="date", reverse=True), ["02", "01"])
+        self.assertEqual(numbers("2026-01", query="样例1", status="无提醒"), ["01"])
+        self.assertEqual(numbers("2026-01", query="样例1", status="有提醒"), [])
+        self.assertEqual(numbers("2024-02"), ["06"])
+        self.assertEqual(numbers("2025-02"), [])
+        self.assertEqual(numbers("缺失或无效"), ["04", "05", "07"])
+        self.assertEqual(numbers("缺失或无效", status="读取失败"), [])
+        self.assertEqual(numbers("缺失或无效", status="普通文档"), [])
+        self.assertEqual(desktop_data.month_choices(desktop_data.select_batch_rows(batch.rows, month="2026-01")),
+                         ("全部月份", "2026-01"))
+
+    def test_month_exports_keep_cross_month_conflict_but_never_the_other_months_contents(self):
+        source = self.root / "混合月份.zip"
+        jan = dated_document("0001", "2026-01-01", "53.00")
+        data = zip_parts({"甲.ofd": jan, "乙.ofd": jan, "上月.ofd": dated_document("0001", "2025-12-31", "53.00"),
+                          "下月.ofd": dated_document("0002", "2026-02-01", "79.50")})
+        source.write_bytes(data)
+        for strict in (False, True):
+            batch = desktop_data.scan_batch(source, False, "", strict)
+            selected = desktop_data.select_batch_rows(batch.rows, month="2026-01", status="重复号码")
+            self.assertEqual(len(selected), 2)
+            target = desktop_data.save_batch(batch, self.root / "核对.xlsx", selected)
+            rows = invoice_sheet_values(target)
+            self.assertEqual(rows[3][12], "106.00")
+            self.assertIn("仅含筛选结果，非整批", rows[3][13])
+            self.assertTrue(all("另有同号记录未导出" in r[13] for r in rows[1:3]))
+            self.assertFalse(any(r[12] for r in rows[4:]))
+            with zipfile.ZipFile(target) as book:
+                text = book.read("xl/sharedStrings.xml").decode()
+                for hidden in ("上月", "下月", "测试项0002"):
+                    self.assertNotIn(hidden, text)
+                details = ET.fromstring(book.read("xl/worksheets/sheet2.xml"))
+                self.assertEqual(len(details.find("{*}sheetData")), 3)
+                self.assertNotIn(b"79.50", book.read("xl/worksheets/sheet2.xml"))
+                sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+                formula = sheet.findtext('.//{*}c[@r="M4"]/{*}f')
+                self.assertEqual(formula, None if strict else 'IF(SUBTOTAL(102,M2:M3)>0,SUBTOTAL(109,M2:M3),"")')
+            target = desktop_data.save_batch(batch, self.root / "核对.csv", selected)
+            with target.open(encoding="utf-8-sig", newline="") as f:
+                self.assertEqual([r["issue_date"] for r in csv.DictReader(f)], ["2026-01-01"] * 2)
+        self.assertEqual(source.read_bytes(), data)
 
     def test_sorted_filtered_export_keeps_full_scan_and_protects_spreadsheet_cells(self):
         amounts = ("2.00", "15.50", "无法识别")
@@ -1305,6 +1372,128 @@ class WindowTest(unittest.TestCase):
                 self.assertEqual(dialog.call_args.kwargs["title"], "保存 OFD 文字")
             wait(window)
             self.assertEqual(output.read_text(encoding="utf-8"), "当前文件文字")
+
+    @isolated_on_macos
+    def test_month_controls_fit_minimum_width_with_native_and_larger_text(self):
+        root, window, wait = self._open_window()
+        root.deiconify()
+        window.tabs.select(window.batch_tab)
+        window.try_invoice_sample.invoke()
+        wait(window)
+        window.month_combo.current(1)
+        month = window.month_combo
+        self.assertEqual(month.get(), "2026-01")
+        font = desktop.font.Font(root=root, font=month.cget("font"))
+        for scale in (1, 1.5):
+            with self.subTest(text_scale=scale):
+                root.geometry("995x730")
+                root.update()
+                if scale != 1:
+                    # Larger text on actual Tk widgets, not a change to system display scaling.
+                    font.configure(size=round(font.actual("size") * scale))
+                    for control in (window.filter_combo, month, window.filter_entry):
+                        control.configure(font=font)
+                root.geometry("760x570")
+                root.update()
+                for control in (window.filter_combo, month, window.only_read_failures, window.filter_entry, window.clear_filters):
+                    self.assertTrue(control.winfo_ismapped())
+                    self.assertGreaterEqual(control.winfo_width(), control.winfo_reqwidth())
+                    self.assertLessEqual(control.winfo_rootx() + control.winfo_width(), root.winfo_rootx() + root.winfo_width())
+                for label in ("全部月份", month.get(), "缺失或无效"):
+                    self.assertGreater(month.winfo_width(), font.measure(label))
+
+    @isolated_on_macos
+    def test_issue_month_shortcut_and_recheck_never_expand_to_other_months(self):
+        root, window, wait = self._open_window()
+        root.deiconify()
+        root.update()
+        modifier = "Command" if root.tk.call("tk", "windowingsystem") == "aqua" else "Control"
+        key = f"<{modifier}-s>"
+        with tempfile.TemporaryDirectory() as directory, patch.object(desktop, "_BATCH_PAGE_SIZE", 1):
+            folder = Path(directory)
+            archive = folder / "2026-01-汇总.zip"
+            archive.write_bytes(zip_parts({
+                "甲.ofd": dated_document("001", "2026-01-01", "53.00"),
+                "乙.ofd": dated_document("002", "2026-01-31", "159.00"),
+                "上月.ofd": dated_document("003", "2025-12-31", "106.00"),
+                "下月.ofd": dated_document("004", "2026-02-01", "18.00"),
+                "无效.ofd": dated_document("005", "2026-01-32", "8.00"),
+                "无日期.ofd": dated_document("006", None, "6.00"),
+                "未完成.ofd": b"",
+            }))
+            window.open_path(archive)
+            window.check_batch.invoke()
+            wait(window)
+            root.focus_force()
+            root.update()
+            self.assertIn("readonly", window.month_combo.state())
+
+            def save(button=None):
+                target = folder / "交接.xlsx"
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(target)) as dialog:
+                    if button is None:
+                        root.event_generate(key)
+                    else:
+                        button.invoke()
+                    dialog.assert_called_once()
+                wait(window)
+                values = invoice_sheet_values(target)
+                return [r[12] for r in values[1:] if r[14]], values[-1][12]
+
+            window.month_combo.current(2)
+            self.assertEqual(window.filter_month.get(), "2026-01")
+            amounts, total = save()
+            self.assertCountEqual(amounts, ["159.00", "53.00"])  # Both pages.
+            self.assertEqual(total, "212.00")
+            self.assertEqual(len(window.batch_table.get_children()), 1)
+            self.assertEqual(save(window.export_all)[1], "350.00")
+            window.filter_query.set("2026-01")
+            window.filter_status.set("无提醒")
+            self.assertEqual(save(window.export_filtered)[1], "212.00")
+            window.only_read_failures.invoke()
+            self.assertEqual(window.filter_month.get(), "全部月份")
+            self.assertEqual([r.label for r in window.filtered_rows], ["读取失败"])
+            window.clear_filters.invoke()
+            window.filter_month.set("缺失或无效")
+            self.assertEqual(save()[1], "14.00")
+            window.clear_filters.invoke()
+            self.assertEqual(save()[1], "350.00")
+            window.filter_month.set("2026-01")
+            window._apply_filter()
+            window.batch_table.selection_set("0")
+            root.update()
+            selected = window._selected_batch_row()
+            with patch.object(desktop.filedialog, "askopenfilename", return_value=""):
+                window.select_zip.invoke()
+            window.open_selected.invoke()
+            wait(window)
+            window.tabs.select(window.batch_tab)
+            self.assertIs(window._selected_batch_row(), selected)
+            self.assertEqual(window.filter_month.get(), "2026-01")
+
+            archive.write_bytes(zip_parts({"更新.ofd": dated_document("007", "2026-02-01", "11.00")}))
+            window.check_batch.invoke()
+            wait(window)
+            self.assertEqual(window.month_combo.get(), "2026-01")
+            self.assertIn("2026-01", window.batch_count.get())
+            self.assertIn("匹配 0 条", window.batch_count.get())
+            self.assertEqual(window.filtered_rows, [])
+            self.assertIn("disabled", window.export_filtered.state())
+            with patch.object(desktop.filedialog, "asksaveasfilename") as dialog:
+                root.event_generate(key)
+                dialog.assert_not_called()
+            self.assertEqual(window.status.get(), "当前没有可以导出的记录。")
+            self.assertEqual(save(window.export_all)[1], "11.00")
+            window.open_path(folder)
+            window.check_batch.invoke()
+            wait(window)
+            self.assertEqual(window.filter_month.get(), "全部月份")
+            self.assertEqual(save()[1], "11.00")
+            window.filter_month.set("2026-02")
+            window.try_invoice_sample.invoke()
+            wait(window)
+            self.assertEqual(window.filter_month.get(), "全部月份")
+            self.assertEqual(len(window.filtered_rows), 3)
 
     @isolated_on_macos
     def test_batch_source_switch_drops_only_previous_scope_before_export(self):
