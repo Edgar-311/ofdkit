@@ -1061,6 +1061,123 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(output.read_text(encoding="utf-8"), "当前文件文字")
 
     @isolated_on_macos
+    def test_batch_source_switch_drops_only_previous_scope_before_export(self):
+        root, window, wait = self._open_window()
+        root.deiconify()
+        root.update()
+        modifier = "Command" if root.tk.call("tk", "windowingsystem") == "aqua" else "Control"
+
+        def doc(number, total):
+            fields = {"发票号码": number, "合计金额": total, "合计税额": "0.00", "价税合计": total,
+                      "开票日期": "2026-01-02", "购买方名称": "合成购买方"}
+            return OFDBuilder(custom_data=fields).build([[Text("普通测试文档", 10, 20)]])
+
+        def choose(folder, name):
+            dialog = "askdirectory" if folder else "askopenfilename"
+            with patch.object(desktop.filedialog, dialog, return_value=str(name)):
+                (window.select_folder if folder else window.select_zip).invoke()
+
+        def scan():
+            window.check_batch.invoke()
+            wait(window)
+
+        def scope():
+            return window.filter_status.get(), window.filter_query.get()
+
+        def options():
+            return window.buyer.get(), window.recursive.get(), window.exclude_duplicates.get()
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            folder, archive = base / "第一批", base / "第二批.zip"
+            folder.mkdir()
+            one = folder / "甲组.ofd"
+            one.write_bytes(doc("001", "11.00"))
+            (folder / "乙组.ofd").write_bytes(doc("002", "22.00"))
+            archive.write_bytes(zip_parts({"甲组.ofd": doc("003", "106.00"), "乙组.ofd": doc("004", "53.00"),
+                                           "丙组.ofd": doc("005", "41.00")}))
+            window.tabs.select(window.batch_tab)
+            window.buyer.set("合成购买方")
+            window.recursive.set(True)
+            window.exclude_duplicates.set(True)
+            checks = options()
+            choose(True, folder)
+            scan()
+            window.filter_status.set("无提醒")
+            window.filter_query.set("甲组")
+            window._apply_filter()
+            window.batch_table.selection_set("0")
+            root.update()
+            selected = window._selected_batch_row()
+            self.assertEqual(selected.number, "001")
+            for is_folder in (True, False):
+                choose(is_folder, "")
+                self.assertIs(window._selected_batch_row(), selected)
+            window.open_selected.invoke()
+            wait(window)
+            window.tabs.select(window.batch_tab)
+            self.assertIs(window._selected_batch_row(), selected)
+            window.open_path(one)
+            wait(window)
+            window.recent_menu.invoke(0)
+            wait(window)
+            window.tabs.select(window.batch_tab)
+            self.assertIs(window._selected_batch_row(), selected)
+            scan()
+            self.assertEqual(scope(), ("无提醒", "甲组"))
+            choose(True, folder / ".." / folder.name)
+            scan()
+            self.assertEqual([row.number for row in window.filtered_rows], ["001"])
+            self.assertEqual(scope(), ("无提醒", "甲组"))
+            self.assertNotIn("已清除上批筛选", window.status.get())
+
+            # The pending keyword must not reapply after the new source loads.
+            window.filter_query.set("甲组")
+            choose(False, archive)
+            self.assertEqual(scope(), ("全部记录", ""))
+            self.assertIsNone(window._filter_timer)
+            self.assertIn("已清除上批筛选", window.status.get())
+            self.assertIn("disabled", window.export_all.state())
+            scan()
+            self.assertIn("已清除上批筛选", window.status.get())
+            self.assertEqual(options(), checks)
+            self.assertEqual(len(window.filtered_rows), 3)
+            self.assertIsNone(window._selected_batch_row())
+            self.assertIn("价税合计 200.00 元", window.batch.review)
+            root.focus_force()
+            root.update()
+            for action, expected, count, total in (
+                (None, "导出全部记录", 3, "200.00"),
+                (window.export_filtered, "导出筛选结果", 1, "106.00"),
+                (window.export_all, "导出全部记录", 3, "200.00"),
+            ):
+                output = base / "交接.xlsx"
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)) as save:
+                    if action is None:
+                        root.event_generate(f"<{modifier}-s>")
+                    else:
+                        window.filter_query.set("甲组")
+                        window._apply_filter()
+                        action.invoke()
+                    self.assertEqual(save.call_args.kwargs["title"], expected)
+                wait(window)
+                rows = invoice_sheet_values(output)
+                self.assertEqual((len(rows) - 2, rows[-1][12]), (count, total))
+
+            choose(True, folder)
+            scan()
+            self.assertEqual((scope(), len(window.filtered_rows)), (("全部记录", ""), 2))
+            window.filter_status.set("有提醒")
+            window.try_invoice_sample.invoke()
+            wait(window)
+            self.assertEqual((scope(), len(window.filtered_rows)), (("全部记录", ""), 3))
+            window.filter_status.set("重复号码")
+            window.open_path(archive)
+            scan()
+            self.assertEqual((scope(), len(window.filtered_rows)), (("全部记录", ""), 3))
+            self.assertEqual(options(), checks)
+
+    @isolated_on_macos
     def test_line_conflict_survives_native_filter_and_both_export_modes(self):
         _, window, wait = self._open_window()
         with tempfile.TemporaryDirectory() as directory:

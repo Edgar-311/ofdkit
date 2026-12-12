@@ -52,9 +52,17 @@ def main() -> int:
                     return not window.busy
 
                 for source, expected in ((folder, "普通样例.ofd"), (archive, "包内第 2 项")):
+                    if source == archive:
+                        # A new ZIP must not inherit the previous folder's export scope.
+                        window.filter_status.set("普通文档")
+                        window.filter_query.set("普通样例")
                     window.open_path(source)
                     window.check_batch.invoke()
                     if not wait_for_job() or window.batch is None:
+                        return 2
+                    if window.filter_status.get() != "全部记录" or window.filter_query.get():
+                        return 2
+                    if len(window.filtered_rows) != len(window.batch.rows):
                         return 2
                     index = next(i for i, row in enumerate(window.filtered_rows) if row.local_source is not None)
                     window.batch_table.selection_set(str(index))
