@@ -239,7 +239,7 @@ def scan_batch(source: Path, recursive: bool, buyer: str, exclude_duplicates: bo
     guard = PathGuard(source) if folder else None
     zip_issues: dict[Path, str] = {}
     if folder:
-        files = _folder_files(source, recursive, zip_issues=zip_issues)
+        files = _folder_files(source, recursive, zip_issues=zip_issues, include_ofd_packages=True)
     else:
         files, missing = find_ofd_files([source], recursive)
         if missing:

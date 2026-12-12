@@ -353,6 +353,86 @@ class DesktopTest(unittest.TestCase):
         self.assertIn("价税合计 166.00 元", recovered.review)
         self.assertNotIn("无法确认", recovered.review)
 
+    def test_folder_finds_a_single_ofd_with_zip_suffix_and_counts_copies_normally(self):
+        from ofdkit.batch import find_ofd_files
+        from .test_batch import invoice_ofd
+
+        root = self.root / "收件"
+        root.mkdir()
+        package = root / "下载.ZIP"
+        data = invoice_ofd("002", "53.00")
+        package.write_bytes(data)
+        (root / "附件.zip").write_bytes(zip_parts({"说明.txt": b"notes", "资料/OFD.xml": b"<note/>"}))
+        self.assertEqual(find_ofd_files([root]), ([], []), "non-desktop discovery is unchanged")
+        direct = desktop_data.scan_batch(package, False, "", False)
+        folder = desktop_data.scan_batch(root, False, "", False)
+        self.assertEqual(folder.results, direct.results)
+        row, = folder.rows
+        self.assertEqual((row.source_path, row.total), (package.absolute(), "53.00"))
+        self.assertIsNone(row.archive_ordinal)
+        self.assertIsNone(row.local_source)
+        self.assertIsNone(direct.rows[0].local_source)
+        with self.assertRaises(OutputPathError):
+            desktop_data.save_batch(folder, package)
+
+        other = invoice_ofd("001", "106.00")
+        (root / "独立.ofd").write_bytes(other)
+        (root / "打包.zip").write_bytes(zip_parts({"资料/副本.ofd": other}))
+        for strict, expected in ((False, "265.00"), (True, "159.00")):
+            batch = desktop_data.scan_batch(root, False, "", strict)
+            self.assertEqual((len(batch.rows), batch.read_failures), (3, 0))
+            self.assertIn(f"价税合计 {expected} 元", batch.review)
+            rows = invoice_sheet_values(desktop_data.save_batch(batch, self.root / "交接.xlsx"))
+            self.assertEqual(rows[4][12], expected)
+            self.assertEqual([r[12] for r in rows if r[14] == str(package)], ["53.00"])
+            output = desktop_data.save_batch(batch, self.root / "交接.csv")
+            with output.open(encoding="utf-8-sig", newline="") as stream:
+                entries = list(csv.DictReader(stream))
+            self.assertEqual([r["total_amount"] for r in entries if r["file"] == str(package)], ["53.00"])
+        self.assertEqual(package.read_bytes(), data)
+
+    def test_root_marker_keeps_direct_zip_precedence_validation_and_limits(self):
+        from ofdkit import _sources, package
+        from .test_batch import invoice_ofd
+
+        nested = self.root / "子目录"
+        nested.mkdir()
+        path = nested / "收到.zip"
+        fields = {"发票号码": "001", "价税合计": "53.00"}
+        parts = OFDBuilder(custom_data=fields).parts([[Text("合成文档", 10, 20)]])
+        parts["附件/其他.ofd"] = invoice_ofd("002", "106.00")
+        parts["ofd.XML"] = parts.pop("OFD.xml")
+        path.write_bytes(zip_parts(parts))
+        with self.assertRaisesRegex(ValueError, "包含子文件夹"):
+            desktop_data.scan_batch(self.root, False, "", False)
+
+        def check_same():
+            explicit = desktop_data.scan_batch(path, False, "", False)
+            folder = desktop_data.scan_batch(self.root, True, "", False)
+            self.assertEqual(folder.results, explicit.results)
+            row, = folder.rows
+            return row
+
+        self.assertEqual(check_same().total, "53.00", "root document takes precedence over its attachment")
+        with patch.object(_sources, "MAX_ENTRIES", len(parts) - 1):
+            limited = desktop_data.scan_batch(self.root, True, "", False)
+            self.assertEqual((limited.unchecked_zips, limited.read_failures), (1, 1))
+            self.assertEqual(limited.rows[0].total, "")
+        with patch.object(package, "MAX_PART_SIZE", 1):
+            self.assertIn("读取失败", check_same().statuses)
+        parts["ofd.XML"] = b"<note/>"
+        path.write_bytes(zip_parts(parts))
+        rejected = check_same()
+        self.assertEqual((rejected.total, rejected.statuses), ("", ("读取失败",)))
+        failed = desktop_data.scan_batch(self.root, True, "", False)
+        self.assertEqual(desktop_data.select_batch_rows(failed.rows, status="读取失败"), [rejected])
+        _, record, total = invoice_sheet_values(desktop_data.save_batch(failed, self.root / "问题.xlsx"))
+        self.assertEqual(record[10:13], [None] * 3)
+        self.assertEqual(total[10:13], [None] * 3)
+        self.assertIn("读不出来", record[13])
+        path.write_bytes(OFDBuilder().build([[Text("普通文档", 10, 20)]]))
+        self.assertEqual(check_same().statuses, ("普通文档",))
+
     def test_folder_zip_discovery_respects_recursion_and_directory_limit(self):
         from ofdkit import _sources
 
@@ -1383,6 +1463,32 @@ class WindowTest(unittest.TestCase):
             window.copy_source.invoke()
             clear.assert_not_called()
             append.assert_not_called()
+
+    @isolated_on_macos
+    def test_after_practice_folder_export_keeps_the_same_zip_as_direct_selection(self):
+        from .test_batch import invoice_ofd
+
+        _, window, wait = self._open_window()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            package = folder / "下载.zip"
+            package.write_bytes(invoice_ofd("002", "53.00"))
+            (folder / "另一份.ofd").write_bytes(invoice_ofd("001", "106.00"))
+            window.try_invoice_sample.invoke()
+            wait(window)
+            for source, expected in ((package, "53.00"), (folder, "159.00")):
+                pick = "askdirectory" if source == folder else "askopenfilename"
+                with patch.object(desktop.filedialog, pick, return_value=str(source)):
+                    (window.select_folder if source == folder else window.select_zip).invoke()
+                window.check_batch.invoke()
+                wait(window)
+                report = folder / "汇总.xlsx"
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(report)):
+                    window.export_all.invoke()
+                wait(window)
+                rows = invoice_sheet_values(report)
+                self.assertEqual(rows[-1][12], expected)
+                self.assertEqual([r[12] for r in rows if r[14] == str(package)], ["53.00"])
 
     @isolated_on_macos
     def test_folder_zip_failure_can_be_found_exported_and_rechecked(self):
