@@ -465,6 +465,8 @@ def filtered_summary(batch: Batch, rows: Sequence[BatchRow]) -> str:
     if len(rows) < len(batch.rows):
         scope = "仅含筛选结果（所有匹配页），非整批。"
     lines = [notice + scope, _desktop_summary(totals)]
+    if batch.read_failures > totals["errors"]:
+        lines.append("筛选范围外另有读取失败，无法确认这些文件的开票月份，未计入合计。")
     if not totals["invoices"]:
         lines.append("没有可计入的发票数据。")
     elif batch.exclude_duplicates:
@@ -490,7 +492,9 @@ def save_batch(batch: Batch, destination: Path, rows: Sequence[BatchRow] | None 
             partial_review = _partial_review(batch, results) if rows is not None else frozenset()
             _write_invoices_xlsx(results, stream, exclude_duplicates=batch.exclude_duplicates,
                                  partial_review=partial_review, partial_batch=len(results) < len(batch.results),
-                                 unchecked_nested_zips=batch.has_nested_zips)
+                                 unchecked_nested_zips=batch.has_nested_zips,
+                                 hidden_read_failures=(rows is not None and batch.read_failures > sum(
+                                     bool(r.error and r.error != NO_INVOICE) for r in results)))
         else:
             text = io.TextIOWrapper(stream, newline="", encoding="utf-8-sig")
             try:

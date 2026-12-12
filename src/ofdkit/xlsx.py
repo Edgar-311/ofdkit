@@ -44,6 +44,7 @@ class _Cell:
     kind: str = TEXT
     formula: str | None = None
     bold: bool = False
+    wrap: bool = False
 
 
 @dataclass
@@ -68,9 +69,10 @@ def write_invoices_xlsx(
 def _write_invoices_xlsx(
     results: Sequence[InvoiceFile], target: str | Path | IO[bytes], *, exclude_duplicates: bool,
     partial_review: frozenset[tuple[str, str]] = frozenset(), partial_batch: bool = False,
-    unchecked_nested_zips: bool = False,
+    unchecked_nested_zips: bool = False, hidden_read_failures: bool = False,
 ) -> None:
-    sheets = [_invoice_sheet(results, exclude_duplicates, partial_review, partial_batch, unchecked_nested_zips),
+    sheets = [_invoice_sheet(results, exclude_duplicates, partial_review, partial_batch, unchecked_nested_zips,
+                             hidden_read_failures),
               _item_sheet(results)]
     _write_workbook(sheets, target)
 
@@ -112,7 +114,7 @@ def _total_value(totals: dict[str, Any], field: str) -> str | None:
 
 def _invoice_sheet(
     results: Sequence[InvoiceFile], exclude_duplicates: bool, partial_review: frozenset[tuple[str, str]],
-    partial_batch: bool, unchecked_nested_zips: bool,
+    partial_batch: bool, unchecked_nested_zips: bool, hidden_read_failures: bool,
 ) -> _Sheet:
     header = ["序号", *(name for name, _, _ in _INVOICE_COLUMNS), "提醒", "文件"]
     kinds = [INTEGER, *(kind for _, _, kind in _INVOICE_COLUMNS), TEXT, TEXT]
@@ -153,7 +155,10 @@ def _invoice_sheet(
         scope = ["内层 ZIP 未展开"] if unchecked_nested_zips else []
         if partial_batch:
             scope.append("仅含筛选结果，非整批")
-        cells[header.index("提醒")] = _Cell("；".join([*scope, "空白=无可计入数值"]))
+        note = "；".join([*scope, "空白=无可计入数值"])
+        if hidden_read_failures:
+            note += "\n另有读取失败，未计入"
+        cells[header.index("提醒")] = _Cell(note, wrap=hidden_read_failures)
         for field, name in AMOUNT_LABELS.items():
             index = money[name]
             column = _column_letter(index)
@@ -280,16 +285,26 @@ def _worksheet_xml(sheet: _Sheet, selected: bool, strings: dict[str, int], style
     xml_rows.append(f'<row r="1">{header_cells}</row>')
     for number, (cells, fill) in enumerate(sheet.rows, start=2):
         parts = []
+        lines = 1
         for i, cell in enumerate(cells):
             kind = cell.kind if cell.value is not None else sheet.kinds[i]
             value = _convert(cell.value, kind)
             if value is None and cell.value is not None:  # not a number or date after all
                 kind, value = TEXT, str(cell.value)
             reference = f"{_column_letter(i)}{number}"
-            parts.append(_cell_xml(reference, _Cell(value, kind, cell.formula), styles.index(kind, fill, cell.bold), strings))
+            wrap = cell.wrap
+            style = styles.index(kind, fill, cell.bold, wrap=wrap)
+            parts.append(_cell_xml(reference, _Cell(value, kind, cell.formula), style, strings))
             if value is not None and not (cell.bold and kind == TEXT):  # labels of totals may overflow
-                widths[i] = max(widths[i], _display_width(_shown(value, kind)))
-        xml_rows.append(f'<row r="{number}">{"".join(parts)}</row>')
+                shown = _shown(value, kind)
+                if wrap:
+                    chunks = shown.split("\n")
+                    widths[i] = max(widths[i], max(map(_display_width, chunks)))
+                    lines = max(lines, sum(max(1, (_display_width(s) + 59) // 60) for s in chunks))
+                else:
+                    widths[i] = max(widths[i], _display_width(shown))
+        height = f' ht="{15 * lines}" customHeight="1"' if lines > 1 else ""
+        xml_rows.append(f'<row r="{number}"{height}>{"".join(parts)}</row>')
 
     last_column = _column_letter(len(sheet.header) - 1)
     last_row = len(sheet.rows) + 1
@@ -361,10 +376,10 @@ class _Styles:
     """Cell formats, created as cells ask for them."""
 
     def __init__(self) -> None:
-        self._formats: dict[tuple[str, str | None, bool], int] = {(TEXT, None, False): 0}
+        self._formats: dict[tuple[str, str | None, bool, bool], int] = {(TEXT, None, False, False): 0}
 
-    def index(self, kind: str, fill: str | None, bold: bool) -> int:
-        return self._formats.setdefault((kind, fill, bold), len(self._formats))
+    def index(self, kind: str, fill: str | None, bold: bool, *, wrap: bool = False) -> int:
+        return self._formats.setdefault((kind, fill, bold, wrap), len(self._formats))
 
     def xml(self) -> str:
         fill_ids = {name: n for n, name in enumerate(_FILLS, start=2)}  # 0 and 1 are reserved
@@ -374,12 +389,13 @@ class _Styles:
             for rgb in _FILLS.values()
         )
         xfs = []
-        for kind, fill, bold in self._formats:
+        for kind, fill, bold, wrap in self._formats:
             number_format = _NUMBER_FORMATS[kind]
             fill_id = fill_ids[fill] if fill else 0
+            alignment = ' applyAlignment="1"><alignment wrapText="1"/></xf>' if wrap else "/>"
             xfs.append(
                 f'<xf numFmtId="{number_format}" fontId="{int(bold)}" fillId="{fill_id}" borderId="0" xfId="0"'
-                f' applyNumberFormat="1" applyFont="1" applyFill="1"/>'
+                f' applyNumberFormat="1" applyFont="1" applyFill="1"{alignment}'
             )
         font = '<font><sz val="11"/><name val="Calibri"/><family val="2"/></font>'
         bold_font = '<font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font>'
