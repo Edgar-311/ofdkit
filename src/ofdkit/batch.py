@@ -112,6 +112,7 @@ def find_ofd_files(
 
 def _folder_files(
     path: Path, recursive: bool, guard: PathGuard | None = None, *, zip_issues: dict[Path, str] | None = None,
+    include_ofd_packages: bool = False,
 ) -> list[Path]:
     """One discovery pass; only desktop batch review asks for uninspected ZIPs."""
     if guard is not None:
@@ -121,7 +122,9 @@ def _folder_files(
     found = []
     for candidate in sorted(candidates):
         suffix = candidate.suffix.lower()
-        if suffix == ".ofd" or (suffix == ".zip" and has_ofd_members(candidate, guard, issues=zip_issues)):
+        if suffix == ".ofd" or (suffix == ".zip" and has_ofd_members(
+            candidate, guard, issues=zip_issues, include_ofd_package=include_ofd_packages
+        )):
             found.append(candidate)
     return found
 

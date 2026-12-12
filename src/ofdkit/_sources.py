@@ -89,14 +89,19 @@ def _members(archive: zipfile.ZipFile) -> list[tuple[str, zipfile.ZipInfo]] | No
 
 def has_ofd_members(
     path: Path, guard: PathGuard | None = None, *, issues: dict[Path, str] | None = None,
+    include_ofd_package: bool = False,
 ) -> bool:
-    """Optionally distinguish an unreadable directory from a ZIP with no OFDs."""
+    """Look for OFD entries, optionally also accepting a single OFD named .zip."""
     try:
         with _open_path(path, guard) as stream, zipfile.ZipFile(stream) as archive:
-            if issues is not None and len(archive.infolist()) > MAX_ENTRIES:
-                issues[path] = ARCHIVE_ENTRY_LIMIT
+            if len(archive.infolist()) > MAX_ENTRIES:
+                if issues is not None:
+                    issues[path] = ARCHIVE_ENTRY_LIMIT
                 return False
-            return bool(_members(archive))
+            # Below the limit, None means a root OFD.xml. The ordinary document
+            # reader validates it, just as when selecting this ZIP directly.
+            members = _members(archive)
+            return include_ofd_package if members is None else bool(members)
     except (zipfile.BadZipFile, OSError, ValueError, EOFError):
         if issues is not None:
             issues[path] = UNREADABLE_ARCHIVE

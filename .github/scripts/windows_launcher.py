@@ -38,6 +38,7 @@ def main() -> int:
             with TemporaryDirectory() as directory:
                 folder = Path(directory)
                 (folder / "普通样例.ofd").write_bytes(sample_resource().read_bytes())
+                (folder / "样例下载.ZIP").write_bytes(sample_resource().read_bytes())
                 archive = folder / "手选.zip"
                 with ZipFile(archive, "w") as z, warnings.catch_warnings():
                     warnings.simplefilter("ignore", UserWarning)
@@ -63,6 +64,9 @@ def main() -> int:
                     if window.filter_status.get() != "全部记录" or window.filter_query.get():
                         return 2
                     if len(window.filtered_rows) != len(window.batch.rows):
+                        return 2
+                    if source == folder and sum(row.file == "样例下载.ZIP" and "普通文档" in row.statuses
+                                                for row in window.filtered_rows) != 1:
                         return 2
                     index = next(i for i, row in enumerate(window.filtered_rows) if row.local_source is not None)
                     window.batch_table.selection_set(str(index))

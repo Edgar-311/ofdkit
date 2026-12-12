@@ -5,6 +5,16 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.10] - 2026-12-12
+
+### Fixed
+
+- Desktop folder scans now include a single OFD saved with a `.zip` suffix,
+  just like selecting that file directly. A root `OFD.xml` takes precedence
+  over attached `.ofd` files. If the root document cannot be read, the scan
+  reports a failure with blank amounts instead of silently skipping it.
+  Ordinary ZIP bundles and CLI/library folder discovery are unchanged.
+
 ## [0.9.9] - 2026-12-12
 
 ### Fixed
@@ -321,7 +331,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.9...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.10...HEAD
+[0.9.10]: https://github.com/Edgar-311/ofdkit/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/Edgar-311/ofdkit/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/Edgar-311/ofdkit/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/Edgar-311/ofdkit/compare/v0.9.6...v0.9.7
