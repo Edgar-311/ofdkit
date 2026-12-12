@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-12
+
+### Fixed
+
+- Keep the desktop warning about uninspected inner ZIPs next to the totals
+  in exported Excel workbooks, even when only filtered records are exported.
+  No archive paths, additional records, or amounts are included in the notice.
+  CSV, CLI and public Python exports are unchanged.
+
 ## [0.12.1] - 2026-12-12
 
 ### Fixed
@@ -376,7 +385,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/Edgar-311/ofdkit/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/Edgar-311/ofdkit/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Edgar-311/ofdkit/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Edgar-311/ofdkit/compare/v0.10.0...v0.11.0
