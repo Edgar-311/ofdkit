@@ -103,6 +103,28 @@ class DesktopTest(unittest.TestCase):
             desktop_data.save_batch(batch, source)
         self.assertEqual(source.read_bytes(), original)
 
+    def test_exporting_only_read_failures_does_not_turn_missing_amounts_into_zero(self):
+        archive = self.root / "合成.zip"
+        make_review_zip(archive)
+        batch = desktop_data.scan_batch(archive, False, "", False)
+        failed = desktop_data.select_batch_rows(batch.rows, status="读取失败")
+        self.assertEqual(len(failed), 1)
+        ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        for label, selected, empty in (("整批", None, False), ("仅读取失败", failed, True)):
+            target = desktop_data.save_batch(batch, self.root / (label + ".xlsx"), selected)
+            with zipfile.ZipFile(target) as book:
+                sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+                row = len(batch.rows if selected is None else selected) + 2
+                total = sheet.find(f'.//m:c[@r="M{row}"]', ns)
+                self.assertIsNotNone(total.find("m:f", ns))
+                if empty:
+                    for col in "KLM":
+                        cell = sheet.find(f'.//m:c[@r="{col}{row}"]', ns)
+                        self.assertEqual(cell.get("t"), "str")
+                        self.assertIsNone(cell.find("m:v", ns).text)
+                else:
+                    self.assertEqual(total.find("m:v", ns).text, "143.50")
+
     def test_scan_progress_counts_completed_rows_across_paths_and_zip_members(self):
         archive = self.root / "批量.zip"
         progress_zip(archive)

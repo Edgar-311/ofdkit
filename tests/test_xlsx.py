@@ -119,13 +119,45 @@ class WorkbookXmlTest(unittest.TestCase):
     def test_totals(self):
         root, cells = self.cells(1)
         self.assertEqual(cells["A6"][0], "合计")
-        self.assertEqual(cells["M6"][1:3], (None, "SUBTOTAL(109,M2:M5)"))
+        self.assertEqual(cells["M6"][1:3], (None, 'IF(SUBTOTAL(102,M2:M5)>0,SUBTOTAL(109,M2:M5),"")'))
         self.assertEqual(cells["M6"][0], "212.00")
         self.assertEqual(cells["A7"][0], "需核对")
         self.assertIn("1 组同号记录", cells["B7"][0])
         self.assertEqual(cells["M7"][:3], (None, None, None))
         self.assertEqual(root.find("m:autoFilter", NS).get("ref"), "A1:O5", "the filter leaves the totals out")
         self.assertEqual(root.find(".//m:pane", NS).get("state"), "frozen")
+
+    def test_totals_distinguish_no_numbers_from_zero_per_column(self):
+        good = InvoiceFile("正数.ofd", invoice=Invoice(invoice_number="001", amount_without_tax="10.00",
+                                                    tax_amount="0.00", total_amount="10.00"))
+        red = InvoiceFile("红字.ofd", invoice=Invoice(invoice_number="002", amount_without_tax="-10.00",
+                                                   tax_amount="0.00", total_amount="-10.00"))
+        partial = InvoiceFile("少字段.ofd", invoice=Invoice(invoice_number="003", amount_without_tax="2.00",
+                                                       tax_amount="不可识别", total_amount=None))
+        bad = InvoiceFile("损坏.ofd", error="not an OFD file")
+        ordinary = InvoiceFile("普通.ofd", error="no invoice data")
+        for strict in (False, True):
+            for records, expected in (
+                ([ordinary, bad], (None, None, None)), ([partial, bad], ("2.00", None, None)),
+                ([good], ("10.00", "0.00", "10.00")), ([red], ("-10.00", "0.00", "-10.00")),
+                ([good, red, bad], ("0.00", "0.00", "0.00")),
+                ([good, good, red, partial, bad], ("2.00", "0.00", "0.00") if strict else ("12.00", "0.00", "10.00")),
+            ):
+                with self.subTest(records=[r.file for r in records], strict=strict):
+                    self.load_workbook(records, exclude_duplicates=strict)
+                    root, cells = self.cells(1)
+                    end = len(records) + 1
+                    self.assertEqual(root.find("m:autoFilter", NS).get("ref"), f"A1:O{end}")
+                    self.assertEqual(cells[f"N{end + 1}"][0], "空白=无可计入数值")
+                    for col, value in zip("KLM", expected):
+                        ref = f"{col}{end + 1}"
+                        span = f"{col}2:{col}{end}"
+                        formula = None if strict else f'IF(SUBTOTAL(102,{span})>0,SUBTOTAL(109,{span}),"")'
+                        cache_type = "str" if value is None and not strict else None
+                        self.assertEqual(cells[ref][:3], (value, cache_type, formula))
+                        if value is None:
+                            node = root.find(f'.//m:c[@r="{ref}"]/m:v', NS)
+                            self.assertEqual(node is not None, not strict)
 
     def test_confirmed_negative_and_zero_copies_keep_signs_and_reference(self):
         def row(name, number, amount):
@@ -135,7 +167,7 @@ class WorkbookXmlTest(unittest.TestCase):
                   row("c", "0002", "0.00"), row("d", "0002", "0")]
         self.load_workbook(copies)
         _, cells = self.cells(1)
-        self.assertEqual(cells["M6"][:3], ("-6.500", None, "SUBTOTAL(109,M2:M5)"))
+        self.assertEqual(cells["M6"][:3], ("-6.500", None, 'IF(SUBTOTAL(102,M2:M5)>0,SUBTOTAL(109,M2:M5),"")'))
         self.assertEqual(cells["M7"][:3], ("-3.25", None, None))
         self.assertIn("仅排除一致副本", cells["A7"][0])
         self.assertTrue(all(cells[f"N{n}"][0] == "发票号码重复" for n in range(2, 6)))
@@ -188,6 +220,19 @@ class WorkbookXmlTest(unittest.TestCase):
 
 @unittest.skipIf(openpyxl is None, "openpyxl is not installed")
 class OpenpyxlTest(unittest.TestCase):
+    def test_conditional_subtotal_cache_reads_as_blank_or_numeric_zero(self):
+        partial = InvoiceFile("缺字段.ofd", invoice=Invoice(invoice_number="001", amount_without_tax="-3.00",
+                                                      tax_amount="0.00", total_amount=None))
+        for strict in (False, True):
+            stream = io.BytesIO()
+            write_invoices_xlsx([partial], stream, exclude_duplicates=strict)
+            stream.seek(0)
+            book = openpyxl.load_workbook(stream, data_only=True, read_only=True)
+            self.addCleanup(book.close)
+            sheet = book["发票"]
+            self.assertEqual([sheet[c].value for c in ("K3", "L3", "M3")], [-3, 0, None])
+            self.assertEqual(sheet["M3"].number_format, "#,##0.00")
+
     def test_reads_back(self):
         buffer = io.BytesIO()
         write_invoices_xlsx(results(), buffer)
@@ -198,7 +243,7 @@ class OpenpyxlTest(unittest.TestCase):
         self.assertEqual(sheet["M2"].value, 106)
         self.assertEqual(sheet["M2"].number_format, "#,##0.00")
         self.assertEqual(sheet["B2"].value.date().isoformat(), "2026-01-02")
-        self.assertEqual(sheet["M6"].value, "=SUBTOTAL(109,M2:M5)")
+        self.assertEqual(sheet["M6"].value, '=IF(SUBTOTAL(102,M2:M5)>0,SUBTOTAL(109,M2:M5),"")')
         self.assertEqual(sheet.freeze_panes, "A2")
         self.assertEqual(workbook["明细"]["E2"].value, "*测试*服务")
 
