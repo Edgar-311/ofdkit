@@ -30,6 +30,8 @@ A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese 
   Filter by invoice issue month and preview counts and totals across all matching pages before exporting. Only valid issue dates count, not file or ZIP names.
 - 批量复核时，选中一条 ZIP 里的记录，点“查看所选原文”。从 v0.10.0 起，检查文件夹时找到的 ZIP 也能直接查看，不必解压或换批，返回后仍停在原来的筛选和所选行。
   Preview the selected OFD inside a ZIP found in a folder scan, then return to the same filtered row without extracting files or changing batches.
+- 如果 ZIP 里还有 ZIP，桌面批量复核会提示“内层 ZIP 未展开”。只统计和导出已检查的记录，不自动解压。
+  Desktop batch review flags nested ZIPs. Their contents are not inspected, counted or exported.
 - 看发票：一条命令显示发票号码、日期、购买方、销售方、金额和明细。
   Show an invoice: number, date, buyer, seller, amounts and line items, with one command.
 - 把一个文件夹里的发票汇总到 Excel，也能直接读税务平台批量下载的 .zip 压缩包。发票号码保持原样（不会变成 2.4E+19），金额可以直接求和，重复的发票会标出来。

@@ -87,11 +87,16 @@ def _members(archive: zipfile.ZipFile) -> list[tuple[str, zipfile.ZipInfo]] | No
     return sorted(((name, info) for name, info in names if name.lower().endswith(".ofd")), key=lambda pair: pair[0])
 
 
+def _contains_zip(archive: zipfile.ZipFile) -> bool:
+    # Called only for a bounded, ordinary archive (not a document with attachments).
+    return any(not info.is_dir() and info.filename.lower().endswith(".zip") for info in archive.infolist())
+
+
 def has_ofd_members(
     path: Path, guard: PathGuard | None = None, *, issues: dict[Path, str] | None = None,
-    include_ofd_package: bool = False,
+    include_ofd_package: bool = False, include_nested: bool = False,
 ) -> bool:
-    """Look for OFD entries, optionally also accepting a single OFD named .zip."""
+    """Find OFDs and, for desktop review, keep ZIP-only containers for a scope notice."""
     try:
         with _open_path(path, guard) as stream, zipfile.ZipFile(stream) as archive:
             if len(archive.infolist()) > MAX_ENTRIES:
@@ -101,7 +106,9 @@ def has_ofd_members(
             # Below the limit, None means a root OFD.xml. The ordinary document
             # reader validates it, just as when selecting this ZIP directly.
             members = _members(archive)
-            return include_ofd_package if members is None else bool(members)
+            if members is None:
+                return include_ofd_package
+            return bool(members) or (include_nested and _contains_zip(archive))
     except (zipfile.BadZipFile, OSError, ValueError, EOFError):
         if issues is not None:
             issues[path] = UNREADABLE_ARCHIVE
@@ -111,6 +118,7 @@ def has_ofd_members(
 def iter_document_inputs(
     path: Path, limit: int | None = None, guard: PathGuard | None = None,
     *, member_size_limit: int = MAX_ARCHIVE_MEMBER_SIZE, capture_members: bool = False,
+    nested_sources: set[Path] | None = None,
 ) -> Iterator[DocumentInput]:
     """Yield a path or bounded ZIP member bytes, with an item for each read error.
 
@@ -126,6 +134,10 @@ def iter_document_inputs(
                 members = _members(archive)
                 if members is not None:
                     is_archive = True
+                    if nested_sources is not None and _contains_zip(archive):
+                        nested_sources.add(path)
+                        if not members:
+                            return  # Unknown scope, not a failed document or an empty archive.
                     if not members:
                         yield DocumentInput(str(path), error=EMPTY_ARCHIVE)
                     # Optional desktop evidence; other consumers do not hash members or build this index.

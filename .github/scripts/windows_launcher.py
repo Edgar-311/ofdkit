@@ -162,6 +162,38 @@ def main() -> int:
                         return 2
                     if count == 1 and ("265.00" in text or "159.00" in text):
                         return 2
+                # An inner ZIP is outside the checked scope, not an extra invoice or read failure.
+                delivery = folder / "交接"
+                delivery.mkdir()
+                outer = delivery / "外层.zip"
+                with ZipFile(outer, "w") as z:
+                    z.writestr("原包.ZIP", practice.read_bytes())
+                window.open_path(outer)
+                window.check_batch.invoke()
+                if (not wait_for_job() or window.batch is None or window.batch.rows or window.batch.read_failures
+                        or "内层 ZIP 未展开" not in window.status.get() or not window.export_all.instate(["disabled"])):
+                    return 2
+                with practice.open("rb") as stream, ZipFile(stream) as bundled, ZipFile(outer, "a") as z:
+                    z.writestr("可读.ofd", bundled.read("01_练习甲.ofd"))
+                for source in (outer, delivery):
+                    window.open_path(source)
+                    window.check_batch.invoke()
+                    if (not wait_for_job() or "内层 ZIP 未展开" not in window.status.get()
+                            or len(window.filtered_rows) != 1 or window.batch.read_failures):
+                        return 2
+                window.month_combo.current(1)
+                scoped = folder / "已查.xlsx"
+                try:
+                    filedialog.asksaveasfilename = lambda **kw: str(scoped) if "不含内层 ZIP" in kw["title"] else ""
+                    window._shortcut_save(None)
+                finally:
+                    filedialog.asksaveasfilename = dialog
+                if not wait_for_job() or not scoped.exists() or "不含内层 ZIP" not in window.status.get():
+                    return 2
+                with ZipFile(scoped) as workbook:
+                    if ("原包.ZIP" in workbook.read("xl/sharedStrings.xml").decode("utf-8")
+                            or b"<v>106.00</v>" not in workbook.read("xl/worksheets/sheet1.xml")):
+                        return 2
                 report = save_batch(batch, folder / "样例.xlsx")
                 with ZipFile(report) as workbook:
                     if workbook.testzip() is not None or "xl/workbook.xml" not in workbook.namelist():

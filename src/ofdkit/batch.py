@@ -123,7 +123,8 @@ def _folder_files(
     for candidate in sorted(candidates):
         suffix = candidate.suffix.lower()
         if suffix == ".ofd" or (suffix == ".zip" and has_ofd_members(
-            candidate, guard, issues=zip_issues, include_ofd_package=include_ofd_packages
+            candidate, guard, issues=zip_issues, include_ofd_package=include_ofd_packages,
+            include_nested=zip_issues is not None,
         )):
             found.append(candidate)
     return found
@@ -132,19 +133,21 @@ def _folder_files(
 def read_invoice_files(
     files: Sequence[Path], limit: int | None = None, guard: PathGuard | None = None, *, origins: list[Path] | None = None,
     archive_members: list[ArchiveMember | None] | None = None, on_record: Callable[[], None] | None = None,
+    _nested_sources: set[Path] | None = None,
 ) -> list[InvoiceFile]:
     """Read the files found by :func:`find_ofd_files`, expanding ZIP archives.
 
     With ``limit``, stop after that many OFD files. With ``guard``, every file is opened
     through it, so one that leads outside its folder is refused even if it changed after
-    it was found.
+    it was found. The desktop's optional ``_nested_sources`` records outer archives
+    with uninspected ZIP entries instead of treating a ZIP-only container as empty.
     """
     results: list[InvoiceFile] = []
     for path in files:
         remaining = None if limit is None else limit - len(results)
         if remaining is not None and remaining <= 0:
             break
-        group = _read_path(Path(path), remaining, guard, archive_members, on_record)
+        group = _read_path(Path(path), remaining, guard, archive_members, on_record, _nested_sources)
         if origins is not None:  # Real discovery inputs, never the combined archive/member display labels.
             origins.extend([Path(path)] * len(group))
         results.extend(group)
@@ -444,10 +447,11 @@ def report_totals(results: Sequence[InvoiceFile], *, exclude_duplicates: bool = 
 
 
 def _read_path(path: Path, limit: int | None = None, guard: PathGuard | None = None,
-               archive_members: list[ArchiveMember | None] | None = None, on_record: Callable[[], None] | None = None) -> list[InvoiceFile]:
+               archive_members: list[ArchiveMember | None] | None = None, on_record: Callable[[], None] | None = None,
+               nested_sources: set[Path] | None = None) -> list[InvoiceFile]:
     results = []
     for item in iter_document_inputs(path, limit, guard, member_size_limit=MAX_ARCHIVE_MEMBER_SIZE,
-                                     capture_members=archive_members is not None):
+                                     capture_members=archive_members is not None, nested_sources=nested_sources):
         if archive_members is not None:
             archive_members.append(item.receipt)
         if item.source is None:

@@ -260,7 +260,10 @@ class _Window:
         self.previous_batch = self._button(nav, "上一组", lambda: self._change_batch_page(-1))
         self.next_batch = self._button(nav, "下一组", lambda: self._change_batch_page(1))
         self.batch_count = tk.StringVar(value="检查后可查看记录")
-        ttk.Label(nav, textvariable=self.batch_count).pack(side="left", padx=(5, 0))
+        # Keep the scope warning and the matching-page count visible together.
+        self.count_label = ttk.Label(nav, textvariable=self.batch_count, anchor="w", justify="left")
+        self.count_label.pack(side="left", fill="x", expand=True, padx=(5, 0))
+        self.count_label.bind("<Configure>", lambda event: self.count_label.configure(wraplength=max(1, event.width - 8)))
         self.row_detail = self._text_area(tab, height=4)
         self._display(self.row_detail, "选中一行可查看来源、金额和提醒。")
 
@@ -686,7 +689,9 @@ class _Window:
         self.month_combo.configure(values=month_choices(batch.rows))
         self._apply_filter()
         notice, self._scope_notice = self._scope_notice, ""
-        if self._options_before_sample is not None:
+        if batch.has_nested_zips:
+            self.status.set(f"{batch.count_text}。{notice}点“查看整批合计”定位外层 ZIP，解压后另行检查。")
+        elif self._options_before_sample is not None:
             self.status.set(f"样例检查完成。{batch.count_text}。{notice}点击“导出全部…”即可保存样例 Excel。")
         else:
             self.status.set(f"检查完成。{batch.count_text}。{notice}可筛选、查看合计或导出。")
@@ -750,6 +755,8 @@ class _Window:
         self.batch_table.yview_moveto(0)
         if self.batch is None:
             self.batch_count.set("检查后可查看记录")
+        elif not self.batch.rows:
+            self.batch_count.set(self.batch.count_text)
         elif not visible:
             month = self.filter_month.get()
             if month != ALL_MONTHS:
@@ -867,13 +874,19 @@ class _Window:
         if self._filter_timer is not None:
             self._apply_filter()
         rows = tuple(self.filtered_rows) if filtered else None
+        if not batch.rows:
+            self.status.set("内层 ZIP 未展开，暂无可导出记录。请点“查看整批合计”查看处理方法。")
+            return
         if rows == ():
             self.status.set("当前没有可以导出的记录。")
             return
         filename = "筛选结果" if filtered else "发票汇总"
         if self._options_before_sample is not None:
             filename = "样例" + filename
-        self._save_report_as(batch, rows, title="导出筛选结果" if filtered else "导出全部记录", filename=filename)
+        title = "导出筛选结果" if filtered else "导出全部记录"
+        if batch.has_nested_zips:
+            title = ("导出筛选结果" if filtered else "导出全部已查记录") + "（不含内层 ZIP）"
+        self._save_report_as(batch, rows, title=title, filename=filename)
 
     def _save_report_as(self, batch: Batch, rows: tuple[BatchRow, ...] | None, *, title: str, filename: str) -> bool:
         name = filedialog.asksaveasfilename(
@@ -881,7 +894,13 @@ class _Window:
             initialfile=filename, filetypes=[("Excel 工作簿", "*.xlsx"), ("CSV 文件", "*.csv")],
         )
         if name:
-            self._start("正在导出…", lambda: save_batch(batch, Path(name), rows), self._saved)
+            def saved(path: Path) -> None:
+                if batch.has_nested_zips:
+                    self.status.set(f"本次导出不含内层 ZIP。已保存到 {path}")
+                else:
+                    self._saved(path)
+
+            self._start("正在导出…", lambda: save_batch(batch, Path(name), rows), saved)
             return True
         return False
 
@@ -963,7 +982,8 @@ class _Window:
             (self.recursion_toggle, active and self.source_is_folder),
             (self.duplicate_toggle, active), (self.buyer_entry, active),
             (self.check_batch, active and (self.source is not None or self._options_before_sample is not None)),
-            (self.export_all, batch), (self.export_filtered, batch and bool(self.filtered_rows)), (self.show_summary, batch),
+            (self.export_all, batch and bool(self.batch.rows)), (self.export_filtered, batch and bool(self.filtered_rows)),
+            (self.show_summary, batch),
             (self.show_filtered_summary, batch),
             (self.filter_combo, batch), (self.month_combo, batch), (self.filter_entry, batch), (self.clear_filters, batch),
             (self.only_read_failures, active and self.batch is not None and self.batch.read_failures > 0),

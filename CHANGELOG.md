@@ -5,6 +5,16 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-12
+
+### Fixed
+
+- Desktop batch review now flags inner ZIPs that were not inspected, whether
+  the outer ZIP was selected directly or found in a folder. The notice stays
+  visible when filtering, checking totals and saving. Inner ZIPs do not count
+  as documents or read failures. Nothing is extracted; OFD attachments and
+  the Excel and CSV formats are unchanged.
+
 ## [0.12.0] - 2026-12-12
 
 ### Added
@@ -366,7 +376,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/Edgar-311/ofdkit/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Edgar-311/ofdkit/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Edgar-311/ofdkit/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Edgar-311/ofdkit/compare/v0.9.10...v0.10.0

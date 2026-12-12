@@ -364,6 +364,80 @@ class DesktopTest(unittest.TestCase):
         self.assertIn("价税合计 166.00 元", recovered.review)
         self.assertNotIn("无法确认", recovered.review)
 
+    def test_nested_zip_notice_does_not_read_count_or_export_the_inner_archive(self):
+        from ofdkit.batch import find_ofd_files, read_invoices
+
+        inner = zip_parts({"乙.ofd": dated_document("002", "2026-01-01", "53.00")})
+        only = self.root / "未展开.zip"
+        only.write_bytes(zip_parts({"组二/乙.ZIP": inner}))
+        self.assertEqual(find_ofd_files([self.root]), ([], []))
+        self.assertEqual(read_invoices(self.root), [])
+        self.assertEqual(len(read_invoices(only)), 1)  # Existing library empty-archive result.
+        for source in (self.root, only):
+            batch = desktop_data.scan_batch(source, False, "", False)
+            self.assertEqual((batch.rows, batch.read_failures, batch.unchecked_zips), ((), 0, 0))
+            self.assertIn("内层 ZIP 未展开", batch.count_text)
+            self.assertIn("最外层 ZIP 解压到单独的文件夹", batch.review)
+            self.assertIn("包含子文件夹", batch.review)
+            for text in (batch.review, desktop_data.filtered_summary(batch, [])):
+                self.assertNotIn("没有 OFD", text)
+                self.assertNotIn("0.00", text)
+            with self.assertRaisesRegex(ValueError, "没有可以导出"):
+                desktop_data.save_batch(batch, self.root / "不应保存.xlsx")
+
+        mixed = self.root / "交接.zip"
+        a = dated_document("001", "2026-01-31", "106.00")
+        mixed.write_bytes(zip_parts({"甲.ofd": a, "乙.ZIP": inner, "附件.zip": zip_parts({"说明.txt": b"note"})}))
+        (self.root / "材料.zip").write_bytes(zip_parts({"摘要.txt": b"note", "附件.zip/": b""}))
+        original_open = zipfile.ZipFile.open
+
+        def checked_open(z, name, *args, **kwargs):
+            label = name.filename if isinstance(name, zipfile.ZipInfo) else name
+            self.assertFalse(label.lower().endswith(".zip"), label)
+            return original_open(z, name, *args, **kwargs)
+
+        for source in (self.root, mixed):
+            progress = []
+            with patch.object(zipfile.ZipFile, "open", checked_open):
+                batch = desktop_data.scan_batch(source, True, "", False,
+                                                progress=lambda n, done: progress.append((n, done)))
+            self.assertEqual(progress, [(1, False), (1, True)])
+            self.assertEqual((len(batch.rows), batch.read_failures), (1, 0))
+            self.assertIn("交接.zip", batch.review)
+            self.assertNotIn("材料.zip", batch.review)
+            selected = desktop_data.select_batch_rows(batch.rows, month="2026-01")
+            text = desktop_data.filtered_summary(batch, selected)
+            self.assertIn("内层 ZIP 未展开", text)
+            self.assertIn("匹配所有已查记录", text)
+            self.assertIn("价税合计 106.00 元", text)
+            for hidden in ("匹配整批", "交接.zip", "未展开.zip", "乙.ZIP", "53.00"):
+                self.assertNotIn(hidden, text)
+            rows = invoice_sheet_values(desktop_data.save_batch(batch, self.root / "交接.xlsx", selected))
+            self.assertEqual((len(rows), rows[2][12]), (3, "106.00"))
+            self.assertNotIn("乙.ZIP", str(rows))
+
+        (self.root / "上月.ofd").write_bytes(dated_document("003", "2025-12-31", "79.50"))
+        batch = desktop_data.scan_batch(self.root, True, "", True)
+        current = desktop_data.select_batch_rows(batch.rows, month="2026-01")
+        text = desktop_data.filtered_summary(batch, current)
+        self.assertIn("内层 ZIP 未展开", text)
+        self.assertIn("仅含筛选结果", text)
+        self.assertIn("价税合计 106.00 元", text)
+        self.assertNotIn("79.50", text)
+        self.assertIn("内层 ZIP 未展开", desktop_data.filtered_summary(batch, []))
+
+    def test_document_attachments_and_non_zip_files_do_not_warn_about_nested_archives(self):
+        parts = OFDBuilder().parts([[Text("普通文档", 10, 20)]])
+        parts["附件/材料.ZIP"] = zip_parts({"说明.txt": b"note"})
+        document = zip_parts(parts)
+        (self.root / "普通.ofd").write_bytes(document)
+        (self.root / "下载.zip").write_bytes(document)
+        (self.root / "汇总.zip").write_bytes(zip_parts({"普通.ofd": document, "附件.txt": b"note"}))
+        batch = desktop_data.scan_batch(self.root, True, "", False)
+        self.assertFalse(batch.has_nested_zips)
+        self.assertEqual((len(batch.rows), batch.read_failures), (3, 0))
+        self.assertTrue(all(r.statuses == ("普通文档",) for r in batch.rows))
+
     def test_folder_finds_a_single_ofd_with_zip_suffix_and_counts_copies_normally(self):
         from ofdkit.batch import find_ofd_files
         from .test_batch import invoice_ofd
@@ -412,6 +486,7 @@ class DesktopTest(unittest.TestCase):
         fields = {"发票号码": "001", "价税合计": "53.00"}
         parts = OFDBuilder(custom_data=fields).parts([[Text("合成文档", 10, 20)]])
         parts["附件/其他.ofd"] = invoice_ofd("002", "106.00")
+        parts["附件/资料.zip"] = zip_parts({"说明.txt": b"note"})
         parts["ofd.XML"] = parts.pop("OFD.xml")
         path.write_bytes(zip_parts(parts))
         with self.assertRaisesRegex(ValueError, "包含子文件夹"):
@@ -421,6 +496,7 @@ class DesktopTest(unittest.TestCase):
             explicit = desktop_data.scan_batch(path, False, "", False)
             folder = desktop_data.scan_batch(self.root, True, "", False)
             self.assertEqual(folder.results, explicit.results)
+            self.assertFalse(folder.has_nested_zips or explicit.has_nested_zips)
             row, = folder.rows
             return row
 
@@ -1439,6 +1515,71 @@ class WindowTest(unittest.TestCase):
                 self.assertEqual(dialog.call_args.kwargs["title"], "保存 OFD 文字")
             wait(window)
             self.assertEqual(output.read_text(encoding="utf-8"), "当前文件文字")
+
+    @isolated_on_macos
+    def test_nested_zip_scope_survives_month_and_export_but_not_a_clean_rescan(self):
+        root, window, wait = self._open_window()
+        root.geometry("760x570")
+        root.deiconify()
+        root.update()
+        modifier = "Command" if root.tk.call("tk", "windowingsystem") == "aqua" else "Control"
+
+        def shortcut():
+            root.focus_force()
+            root.update()
+            root.event_generate(f"<{modifier}-s>")
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            source = folder / "外层.zip"
+            a = dated_document("001", "2026-01-31", "106.00")
+            b = dated_document("002", "2026-01-01", "53.00")
+            nested = zip_parts({"乙.ofd": b})
+            source.write_bytes(zip_parts({"转交.zip": zip_parts({"乙组.zip": nested})}))
+            window.open_path(source)
+            window.check_batch.invoke()
+            wait(window)
+            self.assertIn("内层 ZIP 未展开", window.status.get())
+            self.assertTrue(window.export_all.instate(["disabled"]))
+            self.assertTrue(window.export_filtered.instate(["disabled"]))
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value="") as save:
+                shortcut()
+                save.assert_not_called()
+            self.assertIn("暂无可导出记录", window.status.get())
+            # A second layer remains after taking off the first wrapper.
+            source.write_bytes(zip_parts({"乙组.zip": nested}))
+            window.check_batch.invoke()
+            wait(window)
+            self.assertIn("内层 ZIP 未展开", window.status.get())
+            self.assertFalse(window.batch.rows)
+            prior = dated_document("003", "2025-12-31", "79.50")
+            source.write_bytes(zip_parts({"甲.ofd": a, "上月.ofd": prior, "乙组.zip": nested}))
+            for origin, action, expected in ((source, shortcut, "106.00"), (folder, window.export_all.invoke, "185.50")):
+                window.open_path(origin)
+                window.check_batch.invoke()
+                wait(window)
+                self.assertIn("内层 ZIP 未展开", window.status.get())
+                window.filter_month.set("2026-01")
+                out = folder / "交接.xlsx"
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(out)) as save:
+                    action()
+                    wait(window)
+                self.assertIn("不含内层 ZIP", save.call_args.kwargs["title"])
+                self.assertIn("不含内层 ZIP", window.status.get())
+                self.assertIn("内层 ZIP 未展开", window.batch_count.get())
+                self.assertEqual(invoice_sheet_values(out)[-1][12], expected)
+                self.assertEqual(len(window.filtered_rows), 1)
+                root.update()
+                label = window.count_label
+                self.assertTrue(label.winfo_ismapped())
+                self.assertGreaterEqual(label.winfo_width(), label.winfo_reqwidth())
+                self.assertGreaterEqual(label.winfo_height(), label.winfo_reqheight())
+                self.assertLessEqual(label.winfo_rootx() + label.winfo_width(), root.winfo_rootx() + root.winfo_width())
+            source.write_bytes(zip_parts({"甲.ofd": a, "乙.ofd": b}))
+            window.check_batch.invoke()
+            wait(window)
+            self.assertNotIn("未展开", window.batch_count.get())
+            self.assertIn("价税合计 159.00 元", window.batch.review)
 
     @isolated_on_macos
     def test_filtered_totals_button_uses_current_scope_on_all_pages_without_saving(self):
