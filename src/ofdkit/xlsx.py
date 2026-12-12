@@ -101,6 +101,13 @@ _ITEM_COLUMNS: list[tuple[str, Callable[[LineItem], Any], str]] = [
 ]
 
 
+def _total_value(totals: dict[str, Any], field: str) -> str | None:
+    """A real zero is a number. A column without any included numbers is blank."""
+    included = totals["invoices"] - totals.get("duplicates_excluded", 0)
+    omitted = totals["not_summed"][field]
+    return totals[field + "_sum"] if included > omitted["missing"] + omitted["invalid"] else None
+
+
 def _invoice_sheet(
     results: Sequence[InvoiceFile], exclude_duplicates: bool, partial_review: frozenset[tuple[str, str]],
     partial_batch: bool,
@@ -135,7 +142,6 @@ def _invoice_sheet(
 
     if results:
         money = {name: header.index(name) for name in AMOUNT_LABELS.values()}
-        included = totals["invoices"] - totals.get("duplicates_excluded", 0)
         cells = [_Cell(None) for _ in header]
         cells[0] = _Cell(
             f"全表合计（排除 {totals['duplicates_excluded']} 个重复文件）" if exclude_duplicates else "合计",
@@ -150,9 +156,7 @@ def _invoice_sheet(
             span = f"{column}2:{column}{len(results) + 1}"
             # COUNT and SUM use the same visible rows, including numbers entered after export.
             formula = None if exclude_duplicates else f'IF(SUBTOTAL(102,{span})>0,SUBTOTAL(109,{span}),"")'
-            omitted = totals["not_summed"][field]
-            has_numbers = included > omitted["missing"] + omitted["invalid"]
-            cells[index] = _Cell(totals[field + "_sum"] if has_numbers else None, MONEY, formula=formula, bold=True)
+            cells[index] = _Cell(_total_value(totals, field), MONEY, formula=formula, bold=True)
         rows.append((cells, None))
         if exclude_duplicates and totals["duplicate_review_groups"]:
             cells = [_Cell(None) for _ in header]

@@ -13,13 +13,13 @@ from datetime import date
 from decimal import Decimal
 from importlib import resources
 from pathlib import Path
-from typing import BinaryIO, Literal
+from typing import Any, BinaryIO, Literal
 
 from ._guard import PathGuard
 from ._sources import ArchiveMember
 from .batch import (
-    COLUMNS, NO_INVOICE, InvoiceFile, _duplicate_key, _folder_files, _summarize, check_buyer, find_ofd_files, invoice_row,
-    problems, read_invoice_files,
+    AMOUNT_LABELS, COLUMNS, NO_INVOICE, InvoiceFile, _duplicate_key, _folder_files, _summarize, check_buyer,
+    find_ofd_files, invoice_row, problems, read_invoice_files,
 )
 from .document import OFDDocument
 from .errors import OFDError
@@ -27,9 +27,9 @@ from .export_output import atomic_output, output_path
 from .invoice import parse_amount
 from .markdown import escape
 from .page_range import parse_page_range
-from .report import summary_text
+from .report import _summary_text
 from .review import _date as _review_date, _spreadsheet_safe, finding_text, review_invoices
-from .xlsx import _write_invoices_xlsx
+from .xlsx import MONEY, _convert, _total_value, _write_invoices_xlsx
 
 
 @dataclass(frozen=True)
@@ -337,7 +337,7 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
     # Keep the full-scan verdict, not a chosen representative or an amount from hidden rows.
     review_sizes = Counter(key for i, action in actions.items()
                            if action == "review" and (key := _duplicate_key(results[i])) is not None)
-    review = summary_text(totals)
+    review = _desktop_summary(totals)
     if zip_issues:
         review += f"\n有 {len(zip_issues)} 个 ZIP 无法确认内容，未计入金额。点“只看读取失败”查看文件位置。"
     return Batch(files, results, exclude_duplicates, review, tuple(rows), totals["errors"], review_sizes,
@@ -408,6 +408,58 @@ def select_batch_rows(
     return [row for _, row in known] + missing
 
 
+def _partial_review(batch: Batch, results: Sequence[InvoiceFile]) -> frozenset[tuple[str, str]]:
+    if not batch.review_group_sizes:
+        return frozenset()
+    counts = Counter(_duplicate_key(result) for result in results)
+    return frozenset(key for key, size in batch.review_group_sizes.items() if 0 < counts[key] < size)
+
+
+def _desktop_summary(totals: dict[str, Any]) -> str:
+    values = {field: _total_value(totals, field) for field in AMOUNT_LABELS}
+    if totals["duplicates"] and not totals["duplicate_review_groups"] and "duplicates_excluded" not in totals:
+        values["reference"] = totals["total_amount_sum_without_duplicates"]
+    amounts = {}
+    more_digits = False
+    for name, value in values.items():
+        cached = _convert(value, MONEY)
+        if value is None:
+            amounts[name] = "无可计入数值"
+        elif cached is None:  # The workbook preserves non-plain decimals as text.
+            amounts[name] = f"{value}（Excel 按文本保存）"
+        else:
+            # Pad to cents, but never round the export cache to a different value.
+            whole, _, fraction = format(Decimal(cached), ",f").partition(".")
+            fraction = fraction.rstrip("0")
+            more_digits |= len(fraction) > 2
+            amounts[name] = f"{whole}.{fraction.ljust(2, '0')} 元"
+    text = _summary_text(totals, desktop_amounts=amounts)
+    if more_digits:
+        text += "\n此处保留合计原值，Excel 界面可能只显示两位小数。"
+    return text
+
+
+def filtered_summary(batch: Batch, rows: Sequence[BatchRow]) -> str:
+    """Summarize exactly the rows in a filtered Excel export, without writing a file."""
+    if not rows:
+        return "没有匹配的记录。请修改或清除筛选条件。"
+    results = [row.result for row in rows]
+    partial = _partial_review(batch, results)
+    totals, actions = _summarize(results, exclude_duplicates=batch.exclude_duplicates, for_report=True,
+                                 partial_review=partial)
+    scope = "仅含筛选结果（所有匹配页），非整批。" if len(rows) < len(batch.rows) else "匹配整批记录。"
+    lines = [scope, _desktop_summary(totals)]
+    if not totals["invoices"]:
+        lines.append("没有可计入的发票数据。")
+    elif batch.exclude_duplicates:
+        groups = sum(action == "included" for action in actions.values())
+        if groups:
+            lines.append(f"已开启排重：{groups} 组一致副本各计一次。")
+    if partial:
+        lines.append("另有同号记录在筛选范围外，未计入本次合计。")
+    return "\n".join(lines)
+
+
 def save_batch(batch: Batch, destination: Path, rows: Sequence[BatchRow] | None = None) -> Path:
     """Save all inputs or all matching rows, keeping source paths guarded in both cases."""
     path = output_path(destination, batch.sources)
@@ -419,10 +471,7 @@ def save_batch(batch: Batch, destination: Path, rows: Sequence[BatchRow] | None 
         raise ValueError("没有可以导出的记录。")
     with atomic_output(path) as stream:
         if suffix == ".xlsx":
-            partial_review: frozenset[tuple[str, str]] = frozenset()
-            if rows is not None and batch.review_group_sizes:
-                counts = Counter(_duplicate_key(result) for result in results)
-                partial_review = frozenset(key for key, size in batch.review_group_sizes.items() if 0 < counts[key] < size)
+            partial_review = _partial_review(batch, results) if rows is not None else frozenset()
             _write_invoices_xlsx(results, stream, exclude_duplicates=batch.exclude_duplicates,
                                  partial_review=partial_review, partial_batch=len(results) < len(batch.results))
         else:
