@@ -9,8 +9,10 @@ def main() -> int:
         import tkinter
         import warnings
         from dataclasses import replace
+        from importlib import resources
         from pathlib import Path
         from tempfile import TemporaryDirectory
+        from tkinter import filedialog
         from zipfile import ZipFile
 
         from ofdkit.batch import InvoiceFile
@@ -110,6 +112,29 @@ def main() -> int:
                 subset = save_batch(window.batch, folder / "失败记录.xlsx", window.filtered_rows)
                 with ZipFile(subset) as workbook:
                     if "仅含筛选结果，非整批" not in workbook.read("xl/sharedStrings.xml").decode("utf-8"):
+                        return 2
+                # Mix the bundled invoices with the undated documents and failures above.
+                practice = resources.files("ofdkit").joinpath("samples").joinpath("invoice-practice.zip")
+                (folder / "练习.zip").write_bytes(practice.read_bytes())
+                window.clear_filters.invoke()
+                window.check_batch.invoke()
+                if not wait_for_job() or window.batch is None:
+                    return 2
+                window.month_combo.current(1)
+                monthly = folder / "按月.xlsx"
+                dialog = filedialog.asksaveasfilename
+                try:
+                    filedialog.asksaveasfilename = lambda **kw: str(monthly) if kw["title"] == "导出筛选结果" else ""
+                    window._shortcut_save(None)  # Save before the filter timer fires.
+                finally:
+                    filedialog.asksaveasfilename = dialog
+                if (not wait_for_job() or not monthly.exists() or window.filter_month.get() != "2026-01"
+                        or len(window.filtered_rows) != 3):
+                    return 2
+                with ZipFile(monthly) as workbook:
+                    strings = workbook.read("xl/sharedStrings.xml").decode("utf-8")
+                    if ("仅含筛选结果，非整批" not in strings or "未完成.zip" in strings
+                            or b"<v>265.00</v>" not in workbook.read("xl/worksheets/sheet1.xml")):
                         return 2
                 report = save_batch(batch, folder / "样例.xlsx")
                 with ZipFile(report) as workbook:
