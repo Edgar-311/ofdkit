@@ -21,7 +21,7 @@ from typing import IO, Any
 from unicodedata import east_asian_width
 from xml.sax.saxutils import escape
 
-from .batch import InvoiceFile, _summarize, item_names, problems
+from .batch import AMOUNT_LABELS, InvoiceFile, _summarize, item_names, problems
 from .invoice import Invoice, LineItem, parse_amount
 from .report import duplicate_review_notice
 
@@ -122,17 +122,23 @@ def _invoice_sheet(results: Sequence[InvoiceFile], exclude_duplicates: bool = Fa
         rows.append((cells, fill))
 
     if results:
-        money = {name: index for index, name in enumerate(header) if name in ("金额", "税额", "价税合计")}
-        sums = {"金额": totals["amount_without_tax_sum"], "税额": totals["tax_amount_sum"], "价税合计": totals["total_amount_sum"]}
+        money = {name: header.index(name) for name in AMOUNT_LABELS.values()}
+        included = totals["invoices"] - totals.get("duplicates_excluded", 0)
         cells = [_Cell(None) for _ in header]
         cells[0] = _Cell(
             f"全表合计（排除 {totals['duplicates_excluded']} 个重复文件）" if exclude_duplicates else "合计",
             bold=True,
         )
-        for name, index in money.items():
+        cells[header.index("提醒")] = _Cell("空白=无可计入数值")
+        for field, name in AMOUNT_LABELS.items():
+            index = money[name]
             column = _column_letter(index)
-            formula = None if exclude_duplicates else f"SUBTOTAL(109,{column}2:{column}{len(results) + 1})"
-            cells[index] = _Cell(sums[name], MONEY, formula=formula, bold=True)
+            span = f"{column}2:{column}{len(results) + 1}"
+            # COUNT and SUM use the same visible rows, including numbers entered after export.
+            formula = None if exclude_duplicates else f'IF(SUBTOTAL(102,{span})>0,SUBTOTAL(109,{span}),"")'
+            omitted = totals["not_summed"][field]
+            has_numbers = included > omitted["missing"] + omitted["invalid"]
+            cells[index] = _Cell(totals[field + "_sum"] if has_numbers else None, MONEY, formula=formula, bold=True)
         rows.append((cells, None))
         if exclude_duplicates and totals["duplicate_review_groups"]:
             cells = [_Cell(None) for _ in header]
@@ -286,14 +292,16 @@ def _worksheet_xml(sheet: _Sheet, selected: bool, strings: dict[str, int], style
 
 
 def _cell_xml(reference: str, cell: _Cell, style: int, strings: dict[str, int]) -> str:
-    if cell.value is None and cell.formula is None:
+    if cell.value is None:
+        if cell.formula is not None:
+            # Our conditional subtotals return the empty string, not a number or a shared string.
+            return f'<c r="{reference}" s="{style}" t="str"><f>{_text(cell.formula)}</f><v></v></c>'
         return f'<c r="{reference}" s="{style}"/>'
     if cell.kind == TEXT:
         index = strings.setdefault(_clean(str(cell.value)), len(strings))
         return f'<c r="{reference}" s="{style}" t="s"><v>{index}</v></c>'
     formula = f"<f>{_text(cell.formula)}</f>" if cell.formula else ""
-    value = f"<v>{cell.value}</v>" if cell.value is not None else ""
-    return f'<c r="{reference}" s="{style}">{formula}{value}</c>'
+    return f'<c r="{reference}" s="{style}">{formula}<v>{cell.value}</v></c>'
 
 
 def _convert(value: Any, kind: str) -> Any:

@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-12
+
+### Fixed
+
+- The three invoice totals in Excel now stay blank when their column has no numeric
+  amounts to include. A real zero or offsetting positive and negative amounts still
+  show 0.00. Standard subtotals continue to follow worksheet filters and edits;
+  totals with confirmed duplicate copies excluded remain fixed for the export.
+
 ## [0.9.1] - 2026-12-11
 
 ### Changed
@@ -249,7 +258,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/Edgar-311/ofdkit/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/Edgar-311/ofdkit/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Edgar-311/ofdkit/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Edgar-311/ofdkit/compare/v0.7.1...v0.8.0
