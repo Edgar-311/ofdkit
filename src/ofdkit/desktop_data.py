@@ -6,6 +6,7 @@ import csv
 import io
 import os
 import stat
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -17,7 +18,8 @@ from typing import BinaryIO, Literal
 from ._guard import PathGuard
 from ._sources import ArchiveMember
 from .batch import (
-    COLUMNS, NO_INVOICE, InvoiceFile, check_buyer, find_ofd_files, invoice_row, problems, read_invoice_files, report_totals,
+    COLUMNS, NO_INVOICE, InvoiceFile, _duplicate_key, _summarize, check_buyer, find_ofd_files, invoice_row,
+    problems, read_invoice_files,
 )
 from .document import OFDDocument
 from .errors import OFDError
@@ -27,7 +29,7 @@ from .markdown import escape
 from .page_range import parse_page_range
 from .report import summary_text
 from .review import _spreadsheet_safe, finding_text, review_invoices
-from .xlsx import write_invoices_xlsx
+from .xlsx import _write_invoices_xlsx
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,7 @@ class Batch:
     review: str
     rows: tuple[BatchRow, ...]
     read_failures: int
+    review_group_sizes: dict[tuple[str, str], int]
 
     @property
     def count_text(self) -> str:
@@ -291,8 +294,11 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
                 unavailable = True
         rows.append(_batch_row(result, directory, source, local_unavailable=unavailable,
                                archive_ordinal=member.ordinal if member is not None else None))
-    totals = report_totals(results, exclude_duplicates=exclude_duplicates)
-    return Batch(files, results, exclude_duplicates, summary_text(totals), tuple(rows), totals["errors"])
+    totals, actions = _summarize(results, exclude_duplicates=exclude_duplicates, for_report=True)
+    # Keep the full-scan verdict, not a chosen representative or an amount from hidden rows.
+    review_sizes = Counter(key for i, action in actions.items()
+                           if action == "review" and (key := _duplicate_key(results[i])) is not None)
+    return Batch(files, results, exclude_duplicates, summary_text(totals), tuple(rows), totals["errors"], review_sizes)
 
 
 def scan_invoice_sample(buyer: str, exclude_duplicates: bool) -> Batch:
@@ -361,7 +367,11 @@ def save_batch(batch: Batch, destination: Path, rows: Sequence[BatchRow] | None 
         raise ValueError("没有可以导出的记录。")
     with atomic_output(path) as stream:
         if suffix == ".xlsx":
-            write_invoices_xlsx(results, stream, exclude_duplicates=batch.exclude_duplicates)
+            partial_review: frozenset[tuple[str, str]] = frozenset()
+            if rows is not None and batch.review_group_sizes:
+                counts = Counter(_duplicate_key(result) for result in results)
+                partial_review = frozenset(key for key, size in batch.review_group_sizes.items() if 0 < counts[key] < size)
+            _write_invoices_xlsx(results, stream, exclude_duplicates=batch.exclude_duplicates, partial_review=partial_review)
         else:
             text = io.TextIOWrapper(stream, newline="", encoding="utf-8-sig")
             try:

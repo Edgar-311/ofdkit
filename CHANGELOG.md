@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-12
+
+### Fixed
+
+- Filtered desktop Excel exports retain the full batch's warning for a conflicting
+  or incomplete same-number group. Hiding the differing record no longer turns
+  the remaining rows into confirmed copies or removes their amounts. Only exported
+  rows contribute to the totals; unrelated confirmed copies are handled as before.
+
 ## [0.9.2] - 2026-12-12
 
 ### Fixed
@@ -258,7 +267,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/Edgar-311/ofdkit/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/Edgar-311/ofdkit/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/Edgar-311/ofdkit/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Edgar-311/ofdkit/compare/v0.8.0...v0.9.0

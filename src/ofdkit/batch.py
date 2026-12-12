@@ -310,7 +310,8 @@ def _duplicate_signature(row: dict[str, Any]) -> tuple[Any, ...] | None:
 
 
 def _summarize(
-    results: Sequence[InvoiceFile | dict[str, Any]], *, exclude_duplicates: bool, for_report: bool = False
+    results: Sequence[InvoiceFile | dict[str, Any]], *, exclude_duplicates: bool, for_report: bool = False,
+    partial_review: frozenset[tuple[str, str]] = frozenset(),
 ) -> tuple[dict[str, Any], dict[int, _DuplicateAction]]:
     """Human reports also check duplicate groups when every row is included by default."""
     rows = [result if isinstance(result, dict) else invoice_row(result) for result in results]
@@ -326,7 +327,12 @@ def _summarize(
     actions: dict[int, _DuplicateAction] = {}
     review_count = 0
     if exclude_duplicates or for_report:
-        for group in groups.values():
+        for key, group in groups.items():
+            # Filtering a report cannot clear a conflict already seen in the full batch.
+            if key in partial_review:
+                actions.update(dict.fromkeys(group, "review"))
+                review_count += 1
+                continue
             if len(group) < 2:
                 continue
             first, *others = group
