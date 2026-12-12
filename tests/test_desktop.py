@@ -414,6 +414,7 @@ class DesktopTest(unittest.TestCase):
                 self.assertNotIn(hidden, text)
             rows = invoice_sheet_values(desktop_data.save_batch(batch, self.root / "交接.xlsx", selected))
             self.assertEqual((len(rows), rows[2][12]), (3, "106.00"))
+            self.assertEqual(rows[2][13], "内层 ZIP 未展开；空白=无可计入数值")
             self.assertNotIn("乙.ZIP", str(rows))
 
         (self.root / "上月.ofd").write_bytes(dated_document("003", "2025-12-31", "79.50"))
@@ -425,6 +426,14 @@ class DesktopTest(unittest.TestCase):
         self.assertIn("价税合计 106.00 元", text)
         self.assertNotIn("79.50", text)
         self.assertIn("内层 ZIP 未展开", desktop_data.filtered_summary(batch, []))
+        report = self.root / "交接.xlsx"
+        all_rows = invoice_sheet_values(desktop_data.save_batch(batch, report))
+        self.assertEqual(all_rows[-1][12:14], ["185.50", "内层 ZIP 未展开；空白=无可计入数值"])
+        selected_rows = invoice_sheet_values(desktop_data.save_batch(batch, report, current))
+        self.assertEqual(selected_rows[-1][12:14],
+                         ["106.00", "内层 ZIP 未展开；仅含筛选结果，非整批；空白=无可计入数值"])
+        for hidden in ("上月.ofd", "79.50", "未展开.zip", "乙.ZIP", "53.00"):
+            self.assertNotIn(hidden, str(selected_rows))
 
     def test_document_attachments_and_non_zip_files_do_not_warn_about_nested_archives(self):
         parts = OFDBuilder().parts([[Text("普通文档", 10, 20)]])
@@ -1567,7 +1576,10 @@ class WindowTest(unittest.TestCase):
                 self.assertIn("不含内层 ZIP", save.call_args.kwargs["title"])
                 self.assertIn("不含内层 ZIP", window.status.get())
                 self.assertIn("内层 ZIP 未展开", window.batch_count.get())
-                self.assertEqual(invoice_sheet_values(out)[-1][12], expected)
+                total = invoice_sheet_values(out)[-1]
+                self.assertEqual(total[12], expected)
+                self.assertIn("内层 ZIP 未展开", total[13])
+                self.assertEqual("非整批" in total[13], origin == source)
                 self.assertEqual(len(window.filtered_rows), 1)
                 root.update()
                 label = window.count_label
@@ -1580,6 +1592,11 @@ class WindowTest(unittest.TestCase):
             wait(window)
             self.assertNotIn("未展开", window.batch_count.get())
             self.assertIn("价税合计 159.00 元", window.batch.review)
+            clean = folder / "重新检查.xlsx"
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(clean)):
+                window.export_all.invoke()
+                wait(window)
+            self.assertEqual(invoice_sheet_values(clean)[-1][12:14], ["159.00", "空白=无可计入数值"])
 
     @isolated_on_macos
     def test_filtered_totals_button_uses_current_scope_on_all_pages_without_saving(self):
