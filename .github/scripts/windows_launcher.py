@@ -91,6 +91,10 @@ def main() -> int:
                 window.copy_source.invoke()
                 if copied != [str(partial.absolute())]:
                     return 2
+                subset = save_batch(window.batch, folder / "失败记录.xlsx", window.filtered_rows)
+                with ZipFile(subset) as workbook:
+                    if "仅含筛选结果，非整批" not in workbook.read("xl/sharedStrings.xml").decode("utf-8"):
+                        return 2
                 report = save_batch(batch, folder / "样例.xlsx")
                 with ZipFile(report) as workbook:
                     if workbook.testzip() is not None or "xl/workbook.xml" not in workbook.namelist():

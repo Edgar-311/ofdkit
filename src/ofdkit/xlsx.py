@@ -67,9 +67,9 @@ def write_invoices_xlsx(
 
 def _write_invoices_xlsx(
     results: Sequence[InvoiceFile], target: str | Path | IO[bytes], *, exclude_duplicates: bool,
-    partial_review: frozenset[tuple[str, str]] = frozenset(),
+    partial_review: frozenset[tuple[str, str]] = frozenset(), partial_batch: bool = False,
 ) -> None:
-    sheets = [_invoice_sheet(results, exclude_duplicates, partial_review), _item_sheet(results)]
+    sheets = [_invoice_sheet(results, exclude_duplicates, partial_review, partial_batch), _item_sheet(results)]
     _write_workbook(sheets, target)
 
 
@@ -103,6 +103,7 @@ _ITEM_COLUMNS: list[tuple[str, Callable[[LineItem], Any], str]] = [
 
 def _invoice_sheet(
     results: Sequence[InvoiceFile], exclude_duplicates: bool, partial_review: frozenset[tuple[str, str]],
+    partial_batch: bool,
 ) -> _Sheet:
     header = ["序号", *(name for name, _, _ in _INVOICE_COLUMNS), "提醒", "文件"]
     kinds = [INTEGER, *(kind for _, _, kind in _INVOICE_COLUMNS), TEXT, TEXT]
@@ -140,7 +141,9 @@ def _invoice_sheet(
             f"全表合计（排除 {totals['duplicates_excluded']} 个重复文件）" if exclude_duplicates else "合计",
             bold=True,
         )
-        cells[header.index("提醒")] = _Cell("空白=无可计入数值")
+        # Keep the export scope next to the amounts, outside Excel's filter, without disclosing hidden rows.
+        scope = "仅含筛选结果，非整批；" if partial_batch else ""
+        cells[header.index("提醒")] = _Cell(scope + "空白=无可计入数值")
         for field, name in AMOUNT_LABELS.items():
             index = money[name]
             column = _column_letter(index)
