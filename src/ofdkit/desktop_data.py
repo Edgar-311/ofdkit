@@ -195,6 +195,10 @@ class BatchRow:
         return replace(self.local_source.read(), batch_label=label)
 
 
+_NESTED_SCOPE = "内层 ZIP 未展开，合计和导出不含其内容。"
+_NESTED_HELP = "请将最外层 ZIP 解压到单独的文件夹，勾选“包含子文件夹”后检查这个新文件夹。"
+
+
 @dataclass(frozen=True)
 class Batch:
     sources: list[Path]
@@ -205,10 +209,14 @@ class Batch:
     read_failures: int
     review_group_sizes: dict[tuple[str, str], int]
     unchecked_zips: int = 0
+    has_nested_zips: bool = False
 
     @property
     def count_text(self) -> str:
-        text = f"整批 {len(self.rows)} 条，读取失败 {self.read_failures} 条"
+        if self.has_nested_zips and not self.rows:
+            return "内层 ZIP 未展开，暂无可直接检查的记录"
+        scope = "内层 ZIP 未展开。已查" if self.has_nested_zips else "整批"
+        text = f"{scope} {len(self.rows)} 条，读取失败 {self.read_failures} 条"
         return text + (f"（含 {self.unchecked_zips} 个未能检查的 ZIP）" if self.unchecked_zips else "")
 
 
@@ -291,7 +299,8 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
         if progress is not None:
             progress(count, False)
 
-    results = read_invoice_files(files, origins=origins, archive_members=members,
+    nested_sources: set[Path] = set()
+    results = read_invoice_files(files, origins=origins, archive_members=members, _nested_sources=nested_sources,
                                  on_record=recorded if progress is not None else None)
     # A failed folder probe is one archive, not a guessed number of invoices.
     # Keep its path protected on export, without reopening it or reading members.
@@ -337,11 +346,15 @@ def _review_files(files: list[Path], directory: Path, buyer: str, exclude_duplic
     # Keep the full-scan verdict, not a chosen representative or an amount from hidden rows.
     review_sizes = Counter(key for i, action in actions.items()
                            if action == "review" and (key := _duplicate_key(results[i])) is not None)
-    review = _desktop_summary(totals)
+    review = _desktop_summary(totals) if results else "暂无可直接检查的记录。"
+    if nested_sources:
+        # Only the explicit whole-batch view lists affected outer archives.
+        labels = [str(path.relative_to(directory)) for path in sorted(nested_sources)]
+        review = f"{_NESTED_SCOPE}{_NESTED_HELP}\n{review}\n涉及的外层 ZIP：\n" + "\n".join(labels)
     if zip_issues:
         review += f"\n有 {len(zip_issues)} 个 ZIP 无法确认内容，未计入金额。点“只看读取失败”查看文件位置。"
     return Batch(files, results, exclude_duplicates, review, tuple(rows), totals["errors"], review_sizes,
-                 unchecked_zips=len(zip_issues) if zip_issues else 0)
+                 unchecked_zips=len(zip_issues) if zip_issues else 0, has_nested_zips=bool(nested_sources))
 
 
 def scan_invoice_sample(buyer: str, exclude_duplicates: bool) -> Batch:
@@ -441,14 +454,17 @@ def _desktop_summary(totals: dict[str, Any]) -> str:
 
 def filtered_summary(batch: Batch, rows: Sequence[BatchRow]) -> str:
     """Summarize exactly the rows in a filtered Excel export, without writing a file."""
+    notice = _NESTED_SCOPE + "\n" if batch.has_nested_zips else ""
     if not rows:
-        return "没有匹配的记录。请修改或清除筛选条件。"
+        return notice + (_NESTED_HELP if not batch.rows else "没有匹配的记录。请修改或清除筛选条件。")
     results = [row.result for row in rows]
     partial = _partial_review(batch, results)
     totals, actions = _summarize(results, exclude_duplicates=batch.exclude_duplicates, for_report=True,
                                  partial_review=partial)
-    scope = "仅含筛选结果（所有匹配页），非整批。" if len(rows) < len(batch.rows) else "匹配整批记录。"
-    lines = [scope, _desktop_summary(totals)]
+    scope = "匹配所有已查记录。" if notice else "匹配整批记录。"
+    if len(rows) < len(batch.rows):
+        scope = "仅含筛选结果（所有匹配页），非整批。"
+    lines = [notice + scope, _desktop_summary(totals)]
     if not totals["invoices"]:
         lines.append("没有可计入的发票数据。")
     elif batch.exclude_duplicates:
