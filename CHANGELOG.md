@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-12
+
+### Fixed
+
+- Desktop folder scans now flag a ZIP whose directory cannot be read or exceeds
+  the entry limit. Each such archive appears once in the failure list and
+  exports, with no invoice or amount inferred. Readable ZIPs with no OFD files
+  are still ignored. CLI and library discovery are unchanged.
+
 ## [0.9.4] - 2026-12-12
 
 ### Fixed
@@ -276,7 +285,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/Edgar-311/ofdkit/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/Edgar-311/ofdkit/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/Edgar-311/ofdkit/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/Edgar-311/ofdkit/compare/v0.9.1...v0.9.2

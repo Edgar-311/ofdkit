@@ -186,6 +186,88 @@ class DesktopTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             desktop_data.scan_batch(empty, False, "", False, progress=lambda *_: self.fail("no records"))
 
+    def test_incomplete_folder_zip_is_one_failure_not_an_invoice_or_a_zero(self):
+        from .test_batch import invoice_ofd
+        from ofdkit.batch import find_ofd_files, read_invoices
+
+        damaged = self.root / "另批.ZIP"
+        complete = zip_parts({"甲.ofd": invoice_ofd("001", "106.00"), "乙.ofd": invoice_ofd("002", "53.00")})
+        partial = complete[:len(complete) // 2]
+        damaged.write_bytes(partial)
+        (self.root / "说明.zip").write_bytes(zip_parts({"说明.txt": b"notes"}))
+        (self.root / "空包.zip").write_bytes(zip_parts({}))
+        # CLI and public library discovery keep their existing OFD-only contract.
+        self.assertEqual(find_ofd_files([self.root]), ([], []))
+        self.assertEqual(read_invoices(self.root), [])
+        direct = desktop_data.scan_batch(damaged, False, "", False)
+        self.assertEqual((len(direct.rows), direct.read_failures), (1, 1))
+
+        initial = desktop_data.scan_batch(self.root, False, "", False)
+        self.assertEqual(initial.sources, [damaged])
+        self.assertIn("0 张发票", initial.review)
+        self.assertNotIn("价税合计", initial.review)
+        self.assertIn("1 个 ZIP 无法确认内容", initial.review)
+        self.assertIn("1 个未能检查的 ZIP", initial.count_text)
+        (self.root / "正常.zip").write_bytes(zip_parts({"正常.ofd": invoice_ofd("003", "7.00")}))
+        for strict in (False, True):
+            notices = []
+            batch = desktop_data.scan_batch(self.root, False, "", strict,
+                                            progress=lambda n, done: notices.append((n, done)))
+            self.assertEqual(notices, [(1, False), (2, False), (2, True)])
+            self.assertEqual((len(batch.rows), batch.read_failures, batch.unchecked_zips), (2, 1, 1))
+            self.assertIn("价税合计 7.00 元", batch.review)
+            failed = desktop_data.select_batch_rows(batch.rows, status="读取失败", query="另批")
+            row, = failed
+            self.assertEqual((row.file, row.total, row.amount), (damaged.name, "", None))
+            self.assertIsNone(row.local_source)
+            with self.assertRaises(ValueError):
+                row.preview()
+            for selected, expected in ((None, "7.00"), (failed, None)):
+                target = desktop_data.save_batch(batch, self.root / "筛选.xlsx", selected)
+                rows = invoice_sheet_values(target)
+                record, = [r for r in rows if r[14] == str(damaged)]
+                self.assertEqual(record[10:13], [None] * 3)
+                self.assertIn("无法确认 ZIP 内容", record[13])
+                self.assertEqual(rows[-1][12], expected)
+                if selected is not None:
+                    self.assertEqual(rows[-1][10:13], [None] * 3)
+                    self.assertNotIn("正常.ofd", str(rows))
+            target = desktop_data.save_batch(batch, self.root / "筛选.csv", failed)
+            with target.open(encoding="utf-8-sig", newline="") as stream:
+                record, = csv.DictReader(stream)
+            self.assertEqual(record["file"], str(damaged))
+            self.assertIn("cannot inspect ZIP", record["error"])
+            for column in ("invoice_number", "amount_without_tax", "tax_amount", "total_amount"):
+                self.assertEqual(record[column], "")
+        self.assertEqual(damaged.read_bytes(), partial)
+        damaged.write_bytes(complete)
+        recovered = desktop_data.scan_batch(self.root, False, "", False)
+        self.assertEqual((len(recovered.rows), recovered.read_failures, recovered.unchecked_zips), (3, 0, 0))
+        self.assertIn("价税合计 166.00 元", recovered.review)
+        self.assertNotIn("无法确认", recovered.review)
+
+    def test_folder_zip_discovery_respects_recursion_and_directory_limit(self):
+        from ofdkit import _sources
+
+        nested = self.root / "子目录"
+        nested.mkdir()
+        archive = nested / "一次下载.zip"
+        archive.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "包含子文件夹"):
+            desktop_data.scan_batch(self.root, False, "", False)
+        row, = desktop_data.scan_batch(self.root, True, "", False).rows
+        self.assertEqual(row.file, str(archive.relative_to(self.root)))
+        self.assertIn("重新下载", row.messages[0])
+        archive.write_bytes(zip_parts({"a.ofd": practice_document("001"), "说明.txt": b"notes"}))
+        with patch.object(_sources, "MAX_ENTRIES", 1), patch.object(_sources, "_read_member") as read:
+            limited = desktop_data.scan_batch(self.root, True, "", False)
+            read.assert_not_called()
+        self.assertEqual((limited.unchecked_zips, limited.read_failures), (1, 1))
+        self.assertIn("条目数超过读取上限", limited.rows[0].messages[0])
+        with patch.object(_sources, "MAX_ENTRIES", 2):
+            valid = desktop_data.scan_batch(self.root, True, "", False)
+        self.assertEqual((len(valid.rows), valid.read_failures, valid.rows[0].number), (1, 0, "001"))
+
     def test_folder_scan_explains_how_to_include_subfolders(self):
         child = self.root / "子目录"
         child.mkdir()
@@ -939,6 +1021,43 @@ class WindowTest(unittest.TestCase):
                     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
                     items = ET.fromstring(book.read("xl/worksheets/sheet2.xml")).find(ns + "sheetData")
                     self.assertEqual(len(items), 3, "two selected line items plus the header")
+
+    @isolated_on_macos
+    def test_folder_zip_failure_can_be_found_exported_and_rechecked(self):
+        root, window, wait = self._open_window()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "其余.ofd").write_bytes(practice_document("001"))
+            archive = folder / "未完成.zip"
+            complete = zip_parts({"示例.ofd": practice_document("002")})
+            archive.write_bytes(complete[:len(complete) // 2])
+            window.open_path(folder)
+            window.check_batch.invoke()
+            wait(window)
+            self.assertIn("整批 2 条，读取失败 1 条", window.status.get())
+            window.only_read_failures.invoke()
+            self.assertEqual(len(window.filtered_rows), 1)
+            window.batch_table.selection_set("0")
+            root.update()
+            detail = window.row_detail.get("1.0", "end")
+            self.assertIn(archive.name, detail)
+            self.assertIn("无法确认 ZIP 内容", detail)
+            self.assertTrue(window.open_selected.instate(["disabled"]))
+            report = folder / "问题.xlsx"
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(report)):
+                window.export_filtered.invoke()
+            wait(window)
+            header, row, footer = invoice_sheet_values(report)
+            self.assertEqual(row[header.index("文件")], str(archive))
+            self.assertIsNone(footer[header.index("价税合计")])
+            archive.write_bytes(complete)
+            window.check_batch.invoke()
+            wait(window)
+            self.assertTrue(window.only_read_failures.instate(["disabled"]))
+            self.assertIn("整批 2 条，读取失败 0 条", window.status.get())
+            window.clear_filters.invoke()
+            window._apply_filter()
+            self.assertEqual({r.number for r in window.filtered_rows}, {"001", "002"})
 
     @isolated_on_macos
     def test_failure_shortcut_uses_all_pages_and_does_not_leak_across_sources(self):

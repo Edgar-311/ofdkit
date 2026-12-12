@@ -17,6 +17,8 @@ from .document import OFDDocument
 from .package import MAX_ENTRIES, _entry_name, _normalize
 
 EMPTY_ARCHIVE = "no .ofd files in this ZIP archive"
+UNREADABLE_ARCHIVE = "cannot inspect ZIP contents; check access or download the archive again"
+ARCHIVE_ENTRY_LIMIT = "cannot inspect ZIP contents: too many entries"
 MAX_ARCHIVE_MEMBER_SIZE = 128 * 1024 * 1024
 
 
@@ -85,12 +87,19 @@ def _members(archive: zipfile.ZipFile) -> list[tuple[str, zipfile.ZipInfo]] | No
     return sorted(((name, info) for name, info in names if name.lower().endswith(".ofd")), key=lambda pair: pair[0])
 
 
-def has_ofd_members(path: Path, guard: PathGuard | None = None) -> bool:
-    """Whether a ZIP archive contains at least one OFD document."""
+def has_ofd_members(
+    path: Path, guard: PathGuard | None = None, *, issues: dict[Path, str] | None = None,
+) -> bool:
+    """Optionally distinguish an unreadable directory from a ZIP with no OFDs."""
     try:
         with _open_path(path, guard) as stream, zipfile.ZipFile(stream) as archive:
+            if issues is not None and len(archive.infolist()) > MAX_ENTRIES:
+                issues[path] = ARCHIVE_ENTRY_LIMIT
+                return False
             return bool(_members(archive))
     except (zipfile.BadZipFile, OSError, ValueError, EOFError):
+        if issues is not None:
+            issues[path] = UNREADABLE_ARCHIVE
         return False
 
 

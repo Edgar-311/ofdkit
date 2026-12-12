@@ -17,7 +17,8 @@ from typing import Any, Literal
 
 from ._guard import PathGuard
 from ._sources import (
-    EMPTY_ARCHIVE, MAX_ARCHIVE_MEMBER_SIZE, ArchiveMember, has_ofd_members, iter_document_inputs, open_document_source,
+    ARCHIVE_ENTRY_LIMIT, EMPTY_ARCHIVE, MAX_ARCHIVE_MEMBER_SIZE, UNREADABLE_ARCHIVE,
+    ArchiveMember, has_ofd_members, iter_document_inputs, open_document_source,
 )
 from .errors import OFDError
 from .invoice import AMOUNT_FIELDS, NOT_A_NUMBER, Invoice, parse_amount
@@ -100,19 +101,28 @@ def find_ofd_files(
         if guard is not None and path.exists() and not guard.inside(path):
             guard.refused.append(str(path))
         elif path.is_dir():
-            if guard is not None:
-                candidates = list(guard.walk(path, recursive))
-            else:
-                candidates = [p for p in (path.rglob("*") if recursive else path.glob("*")) if p.is_file()]
-            for candidate in sorted(candidates):
-                suffix = candidate.suffix.lower()
-                if suffix == ".ofd" or (suffix == ".zip" and has_ofd_members(candidate, guard)):
-                    found.append(candidate)
+            found.extend(_folder_files(path, recursive, guard))
         elif path.exists():
             found.append(path)
         else:
             missing.append(str(raw))
     return found, missing
+
+
+def _folder_files(
+    path: Path, recursive: bool, guard: PathGuard | None = None, *, zip_issues: dict[Path, str] | None = None,
+) -> list[Path]:
+    """One discovery pass; only desktop batch review asks for uninspected ZIPs."""
+    if guard is not None:
+        candidates = list(guard.walk(path, recursive))
+    else:
+        candidates = [p for p in (path.rglob("*") if recursive else path.glob("*")) if p.is_file()]
+    found = []
+    for candidate in sorted(candidates):
+        suffix = candidate.suffix.lower()
+        if suffix == ".ofd" or (suffix == ".zip" and has_ofd_members(candidate, guard, issues=zip_issues)):
+            found.append(candidate)
+    return found
 
 
 def read_invoice_files(
@@ -245,6 +255,10 @@ def problems(result: InvoiceFile) -> list[str]:
         return ["不是发票（没有发票数据）"]
     if result.error == EMPTY_ARCHIVE:
         return ["压缩包里没有 OFD 文件"]
+    if result.error == UNREADABLE_ARCHIVE:
+        return ["无法确认 ZIP 内容，未计入金额。请检查读取权限或重新下载后再检查。"]
+    if result.error == ARCHIVE_ENTRY_LIMIT:
+        return ["ZIP 条目数超过读取上限，无法确认 ZIP 内容，未计入金额。请分成较小的包再检查。"]
     if result.error and result.error.startswith("not an OFD file"):
         return [f"读不出来：不是 OFD 文件，或者文件已损坏（{result.error}）"]
     if result.error:

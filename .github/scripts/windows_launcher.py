@@ -59,6 +59,16 @@ def main() -> int:
                     if (not wait_for_job() or window.tabs.select() != str(window.reader_tab) or not window.preview
                             or expected not in (window.preview.batch_label or "") or window.preview.pages != sample.pages):
                         return 2
+                # A partial download must stay visible in the frozen app's failure list.
+                partial = folder / "未完成.zip"
+                partial.write_bytes(archive.read_bytes()[:16])
+                window.open_path(folder)
+                window.check_batch.invoke()
+                if not wait_for_job() or window.batch is None or window.batch.unchecked_zips != 1:
+                    return 2
+                window.only_read_failures.invoke()
+                if [row.file for row in window.filtered_rows].count(partial.name) != 1:
+                    return 2
                 report = save_batch(batch, folder / "样例.xlsx")
                 with ZipFile(report) as workbook:
                     if workbook.testzip() is not None or "xl/workbook.xml" not in workbook.namelist():
