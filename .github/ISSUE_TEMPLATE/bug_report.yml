@@ -1,53 +1,58 @@
-name: 读取出错 / Bug report
-description: 某个 OFD 文件读不出来、读错了，或者程序报错。A file is read wrongly or ofdkit fails.
+name: 桌面或命令行问题 / Bug report
+description: 启动、读取或导出有问题？只写文字即可。Report startup, reading or export problems with text only.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        **请不要上传真实的发票或文件。** 发票里有姓名、税号、金额等信息。
-        请用下面的命令导出文件结构。文字、文件名和较长的号码会打码（汉字变成"字"，数字变成"0"），只保留结构和位置：
-        **Please do not upload real invoices or documents.** Export the structure instead; text, file names and long numbers are masked:
+        **这是公开反馈。标题和正文只写文字，不上传文件或截图。** 不要写真实姓名、公司名、业务文件名、路径、票号、证件号、税号或金额。无需准备发票、安装 Python 或导出诊断。
 
-        ```bash
-        ofdkit describe 你的文件.ofd -o 结构.json
-        ```
-
-        打码是尽力而为。请打开 `结构.json` 确认没有不想公开的内容，然后把它拖到下面"结构文件"的框里。
-        Masking is a best effort: check `结构.json`, then drag it into the "Structure" box below.
+        **This issue is public. Use text only, no files or screenshots.** Omit real names, companies, document names, paths, invoice numbers, IDs, tax IDs and amounts from the title and body. No invoice, Python installation or diagnostic report is needed.
   - type: input
     id: version
     attributes:
       label: ofdkit 版本 / Version
-      description: "`ofdkit --version` 的输出 / output of `ofdkit --version`"
-      placeholder: ofdkit 0.2.0
+      description: |
+        Windows 便携版填程序压缩包名（`ofdkit-…-windows-x64.zip`）或版本号，不知道可填“不清楚”。命令行版可用 `ofdkit --version`。
+        Windows portable: enter the app ZIP name, version or “unknown”. CLI users can run `ofdkit --version`.
+      placeholder: Windows 便携版，不清楚 / Windows portable, unknown
     validations:
       required: true
   - type: input
     id: command
     attributes:
-      label: 运行的命令 / Command
-      placeholder: ofdkit invoice 发票.ofd
+      label: 操作步骤或命令 / Steps or command
+      description: |
+        写点过的按钮。打不开就写“双击 ofdkit.exe”。命令行示例请用虚构文件名。
+        List the buttons you clicked, or “double-clicked ofdkit.exe” if it did not start. Use made-up names in commands.
+      placeholder: 批量复核 → 试用发票样例 → 导出全部…
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
       label: 实际结果 / What happened
-      description: 报错信息，或者哪里读错了。请把真实的号码、名字换成"某某"。Error message or what was wrong; replace real numbers and names.
+      description: |
+        说明卡在哪一步、看到了什么。如果试过内置样例，可说是否出现相同问题。请勿粘贴完整日志。
+        Describe where you got stuck. If you tried the built-in sample, did it do the same? Do not paste full logs.
+      render: text
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
       label: 期望结果 / What you expected
+      render: text
   - type: textarea
     id: structure
     attributes:
-      label: 结构文件 / Structure
-      description: 把 `ofdkit describe` 生成的 JSON 文件拖到这里。Drag the JSON file from `ofdkit describe` here.
+      label: 虚构样例结构（可选） / Synthetic structure (optional)
+      description: |
+        仅限虚构测试文档。可摘录 `ofdkit describe` 输出的一小段。不要贴真实文件的结构，即使已打码。
+        Only for synthetic tests: a short excerpt from `ofdkit describe`. Do not paste output from real files, even if masked.
+      render: text
   - type: input
     id: producer
     attributes:
-      label: 文件来源 / Where the file came from
-      description: 例如"电子税务局下载的数电票"、"某软件导出"。不需要写公司名。For example "数电票 downloaded from the tax portal".
+      label: 文件来源（可选） / Source (optional)
+      description: 只写类别，如内置样例、税务平台下载或软件导出。Category only, e.g. built-in sample, tax portal or software export.

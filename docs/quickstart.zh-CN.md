@@ -6,6 +6,8 @@
 
 使用 64 位 x86 Windows 时，可以在 [GitHub 的发布页](https://github.com/Edgar-311/ofdkit/releases/latest) 下载 `ofdkit-*-windows-x64.zip`。将 ZIP 完整解压，再双击文件夹里的 `ofdkit.exe`。保留同一目录下的 `_internal` 文件夹。点击“试用样例”可以先看一份三页的普通文档。
 
+想先导出 Excel？在“批量复核”点“试用发票样例”，看到 3 条虚构记录后点“导出全部…”。[查看练习结果](desktop.zh-CN.md)或[反馈问题（公开，仅文字）](https://github.com/Edgar-311/ofdkit/issues/new?template=bug_report.yml)。便携版不需要安装 Python。
+
 便携版适合用鼠标查看文字和导出报表。命令行、Python 库和 AI 接入按下面的方式安装。便携 ZIP 提供 `.sha256` 校验文件，Windows 可用 `Get-FileHash .\下载的文件.zip -Algorithm SHA256` 对照结果。
 
 ## 安装并确认能运行
@@ -100,9 +102,9 @@ py -m ofdkit batch "C:\报销\发票" -r -o "发票汇总.xlsx"
 | 没找到发票 | 确认文件是 OFD；文件只放在子文件夹时加 `-r`。PDF、图片和独立 XML 暂不支持 |
 | 文件能打开，但没有文字 | 文字可能是图片或图形；ofdkit 当前没有图片文字识别功能 |
 
-仍有问题时，记录版本号、运行的命令和现象。按 [项目的问题报告说明](../README.md#遇到读不出的文件--reporting-a-problem) 导出并检查打码结构，不要把真实发票附到公开 issue。
+仍有问题时，可[用文字反馈](https://github.com/Edgar-311/ofdkit/issues/new?template=bug_report.yml)。写版本、操作步骤或命令，以及实际结果。便携版可填下载的官方 ZIP 包名或“不清楚”。反馈公开，请略去真实姓名、公司名、文件路径、票号、证件号、税号和金额，不传文件或截图。
 
-如果能打开桌面窗口，先选择要检查的 OFD，再点右上角「保存诊断…」。命令行也可运行 `py -m ofdkit doctor --file "C:\报销\文件.ofd" -o "诊断.json"`。诊断区分「有文字」「可读但无文字」和「没读出」的页，最多检查前 200 页。JSON 仅记录页数、出错页码和安装信息，省略输入路径、文件名、正文和原始错误详情。发给维护者前可以先打开核对。
+如果能打开桌面窗口，先选择要检查的 OFD，再点右上角「保存诊断…」。命令行也可运行 `py -m ofdkit doctor --file "C:\报销\文件.ofd" -o "诊断.json"`。诊断区分「有文字」「可读但无文字」和「没读出」的页，最多检查前 200 页。JSON 仅记录页数、出错页码和安装信息，省略输入路径、文件名、正文和原始错误详情。诊断仅供本地排查，反馈时不用上传。
 
 ## 后续再尝试改名和 AI 接入
 

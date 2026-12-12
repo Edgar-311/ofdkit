@@ -8,13 +8,15 @@
 
 **先用虚构发票试一次：** 打开“批量复核”，点“试用发票样例”，看到 3 条记录后点“导出全部…”。不用准备自己的发票，也不用安装 Python。[桌面操作指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md)
 
+遇到问题？[告诉我们卡在哪一步](https://github.com/Edgar-311/ofdkit/issues/new?template=bug_report.yml)。反馈公开，只写文字，不传文件或截图。
+
 ofdkit 也可用作 Python 工具，读取 OFD 文字、提取发票字段或接入 AI。
 
 A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese fixed-layout format used for e-invoices and official documents): extract text and invoice fields, and use them from AI tools.
 
 > [最新版本](https://github.com/Edgar-311/ofdkit/releases/latest) · [更新记录](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md)
 >
-> [Latest release](https://github.com/Edgar-311/ofdkit/releases/latest) · [Changelog](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md)
+> [Latest release](https://github.com/Edgar-311/ofdkit/releases/latest) · [Changelog](https://github.com/Edgar-311/ofdkit/blob/main/CHANGELOG.md) · [Report a problem (public, text only)](https://github.com/Edgar-311/ofdkit/issues/new?template=bug_report.yml)
 
 ## 能做什么 / What it does
 
@@ -140,7 +142,7 @@ ofdkit text 文件.ofd                         # 提取文字 / print text
 ofdkit text 文件.ofd --pages 1,3-5 --markdown -o 摘录.md    # 提取指定页
 ofdkit invoice 发票.ofd                      # 发票字段（JSON）/ invoice fields as JSON
 ofdkit info 文件.ofd                         # 页数、作者等信息 / pages and metadata
-ofdkit describe 文件.ofd -o 结构.json         # 打码的结构，用于报告问题 / masked structure for bug reports
+ofdkit describe 文件.ofd -o 结构.json         # 本地检查打码结构 / inspect masked structure locally
 ofdkit gui                                  # 打开桌面窗口 / open the desktop window
 ofdkit search "付款条件" 文件夹 -r              # 跨文件查文字，显示页码和上下文
 ofdkit pages 文件.ofd --pages 2-4 --runs -o 页面.json  # 导出页号、文字、尺寸和坐标
@@ -289,8 +291,13 @@ for result in ofdkit.read_invoices("发票文件夹", recursive=True, buyer=["�
 
 ## 遇到读不出的文件 / Reporting a problem
 
-请不要把真实发票发到网上。用这个命令导出文件结构，然后附在 [GitHub issue](https://github.com/Edgar-311/ofdkit/issues/new/choose) 里。文字、文件名和较长的号码会打码（汉字变成"字"，数字变成"0"，字母变成 x），只保留结构、坐标和 OFD 格式自己的名字（如 `Doc_0`、`Content.xml`）。打码是尽力而为，发出去之前请自己再看一遍：
-Please do not post real invoices. Export the structure and attach it to a [GitHub issue](https://github.com/Edgar-311/ofdkit/issues/new/choose). Text, file names and long numbers are masked; the structure, coordinates and the OFD format's own names (`Doc_0`, `Content.xml`) are kept. Masking is a best effort, so look through the file before posting it:
+[反馈问题](https://github.com/Edgar-311/ofdkit/issues/new?template=bug_report.yml)时，写明版本、操作步骤和实际结果即可。Windows 便携版可填下载的官方 ZIP 包名或“不清楚”，不用运行命令。反馈公开，标题和正文都不要写真实姓名、公司名、文件路径、票号、证件号、税号或金额。请勿上传文件或截图。
+
+[Report a problem](https://github.com/Edgar-311/ofdkit/issues/new?template=bug_report.yml) with the version, steps and result. For Windows portable, the official ZIP name or “unknown” is enough. Issues are public. Omit real names, companies, paths, invoice numbers, IDs, tax IDs and amounts. Do not attach files or screenshots.
+
+命令行用户可用 `ofdkit --version` 查版本。以下命令只用于本地检查结构，打码可能遗漏敏感信息。如果能用虚构测试文档复现，可摘录一小段该样例的结构。不要贴真实文件的结构。
+
+CLI users can check `ofdkit --version`. Inspect file structure locally with the command below. Masking is best effort. Only share a short excerpt if you reproduced the problem with a synthetic test document.
 
 ```bash
 ofdkit describe 文件.ofd -o 结构.json
