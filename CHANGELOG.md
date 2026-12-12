@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-12
+
+### Fixed
+
+- In desktop batch review, Ctrl+S (Command+S on macOS) now exports all matching
+  records when a status or keyword filter is active, rather than the entire batch.
+  An empty match does not open a save dialog. The explicit export-all button
+  and the reader's save shortcut are unchanged.
+
 ## [0.9.3] - 2026-12-12
 
 ### Fixed
@@ -267,7 +276,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/Edgar-311/ofdkit/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/Edgar-311/ofdkit/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/Edgar-311/ofdkit/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/Edgar-311/ofdkit/compare/v0.9.0...v0.9.1
