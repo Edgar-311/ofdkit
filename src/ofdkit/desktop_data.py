@@ -397,7 +397,8 @@ def save_batch(batch: Batch, destination: Path, rows: Sequence[BatchRow] | None 
             if rows is not None and batch.review_group_sizes:
                 counts = Counter(_duplicate_key(result) for result in results)
                 partial_review = frozenset(key for key, size in batch.review_group_sizes.items() if 0 < counts[key] < size)
-            _write_invoices_xlsx(results, stream, exclude_duplicates=batch.exclude_duplicates, partial_review=partial_review)
+            _write_invoices_xlsx(results, stream, exclude_duplicates=batch.exclude_duplicates,
+                                 partial_review=partial_review, partial_batch=len(results) < len(batch.results))
         else:
             text = io.TextIOWrapper(stream, newline="", encoding="utf-8-sig")
             try:

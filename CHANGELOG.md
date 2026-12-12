@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.9] - 2026-12-12
+
+### Fixed
+
+- Desktop Excel exports now say when the workbook contains only part
+  of the scanned batch. The note sits next to the total and does not
+  disclose the filter or omitted records. Exports that include every
+  record, totals, formulas and CSV output are unchanged.
+
 ## [0.9.8] - 2026-12-12
 
 ### Fixed
@@ -312,7 +321,8 @@ First release.
 - MarkItDown plugin (`pip install "ofdkit[markitdown]"`).
 - The `ofd-reader` Agent Skill.
 
-[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.8...HEAD
+[Unreleased]: https://github.com/Edgar-311/ofdkit/compare/v0.9.9...HEAD
+[0.9.9]: https://github.com/Edgar-311/ofdkit/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/Edgar-311/ofdkit/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/Edgar-311/ofdkit/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/Edgar-311/ofdkit/compare/v0.9.5...v0.9.6

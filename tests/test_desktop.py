@@ -142,6 +142,33 @@ class DesktopTest(unittest.TestCase):
                 else:
                     self.assertEqual(total.find("m:v", ns).text, "143.50")
 
+    def test_excel_marks_only_real_subsets_beside_the_total(self):
+        from ofdkit.report import display_width
+
+        for strict in (False, True):
+            batch = desktop_data.scan_invoice_sample("", strict)
+            target = self.root / "交接.xlsx"
+            full = desktop_data.save_batch(batch, target).read_bytes()
+            matches = desktop_data.select_batch_rows(batch.rows, query="练习")
+            self.assertEqual(desktop_data.save_batch(batch, target, matches).read_bytes(), full)
+            self.assertEqual(invoice_sheet_values(target)[4][13], "空白=无可计入数值")
+            for filters in ({"status": "无提醒"}, {"query": "练习乙"}):
+                with self.subTest(strict=strict, filters=filters):
+                    rows = desktop_data.select_batch_rows(batch.rows, **filters)
+                    desktop_data.save_batch(batch, target, rows)
+                    _, record, total = invoice_sheet_values(target)
+                    self.assertEqual(record[14], "02_练习乙.ofd")
+                    self.assertEqual(total[10:13], ["50.00", "3.00", "53.00"])
+                    self.assertEqual(total[13], "仅含筛选结果，非整批；空白=无可计入数值")
+                    with zipfile.ZipFile(target) as book:
+                        self.assertNotIn("练习甲", book.read("xl/sharedStrings.xml").decode("utf-8"))
+                        data = book.read("xl/worksheets/sheet1.xml")
+                        self.assertNotIn(b"106.00", data)
+                        sheet = ET.fromstring(data)
+                        self.assertEqual(sheet.find("{*}autoFilter").get("ref"), "A1:O2")
+                        width = sheet.find('./{*}cols/{*}col[@min="14"]').get("width")
+                        self.assertGreaterEqual(float(width), display_width(total[13]))
+
     def test_filtered_xlsx_only_inherits_review_from_its_own_partial_group(self):
         from .test_amounts import amounts_ofd
         from .test_batch import invoice_ofd
@@ -199,6 +226,7 @@ class DesktopTest(unittest.TestCase):
                     self.assertIsNone(rows[-1][12])
                     self.assertIn("核对", str(rows[-1]))
                     self.assertTrue(all("需核对" in r[13] for r in rows[1:-2]))
+                    self.assertEqual("非整批" in rows[-2][13], scope is not None)
                     self.assertNotIn("仅排除一致副本", str(rows))
                     self.assertEqual(len(lines), 2 * count)
                     if scope is not None:
@@ -309,6 +337,7 @@ class DesktopTest(unittest.TestCase):
                 self.assertEqual(rows[-1][12], expected)
                 if selected is not None:
                     self.assertEqual(rows[-1][10:13], [None] * 3)
+                    self.assertIn("非整批", rows[-1][13])
                     self.assertNotIn("正常.ofd", str(rows))
             target = desktop_data.save_batch(batch, self.root / "筛选.csv", failed)
             with target.open(encoding="utf-8-sig", newline="") as stream:
@@ -1025,7 +1054,10 @@ class WindowTest(unittest.TestCase):
                     dialog.assert_called_once()
                     self.assertEqual(dialog.call_args.kwargs["title"], expected_title)
                 wait(window)
-                return [Path(r[14]).name for r in invoice_sheet_values(output)[1:] if r[14]]
+                values = invoice_sheet_values(output)
+                names = [Path(r[14]).name for r in values[1:] if r[14]]
+                self.assertEqual("非整批" in values[len(names) + 1][13], len(names) < len(window.batch.rows))
+                return names
 
             all_names = {"核对甲.ofd", "核对乙.ofd", "坏件.ofd"}
             window.only_read_failures.invoke()
@@ -1041,6 +1073,8 @@ class WindowTest(unittest.TestCase):
                 root.event_generate(key)
                 dialog.assert_not_called()
             self.assertEqual(window.status.get(), "当前没有可以导出的记录。")
+            window.filter_query.set(".ofd")
+            self.assertEqual(set(export("全部匹配", "导出筛选结果")), all_names)
             window.filter_query.set("   ")
             self.assertEqual(set(export("无筛选", "导出全部记录")), all_names)
 
@@ -1163,6 +1197,7 @@ class WindowTest(unittest.TestCase):
                 wait(window)
                 rows = invoice_sheet_values(output)
                 self.assertEqual((len(rows) - 2, rows[-1][12]), (count, total))
+                self.assertEqual("非整批" in rows[-1][13], count == 1)
 
             choose(True, folder)
             scan()
