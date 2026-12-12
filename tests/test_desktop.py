@@ -364,6 +364,46 @@ class DesktopTest(unittest.TestCase):
         self.assertIn("价税合计 166.00 元", recovered.review)
         self.assertNotIn("无法确认", recovered.review)
 
+    def test_filtered_totals_keep_warning_when_read_failures_are_excluded(self):
+        source = self.root / "本月归档.zip"
+        malformed = self.root / "未传完.zip"
+        original = zip_parts({
+            "日期有效.ofd": dated_document("001", "2026-01-12", "106.00"),
+            "站点不可读.ofd": b"",
+            "附件组.zip": zip_parts({"说明.txt": b"not read"}),
+        })
+        source.write_bytes(original)
+        malformed.write_bytes(b"")
+        for origin, failure_count in ((self.root, 2), (source, 1)):
+            for strict in (True, False):
+                with self.subTest(origin=origin, strict=strict):
+                    batch = desktop_data.scan_batch(origin, False, "", strict)
+                    self.assertEqual(batch.read_failures, failure_count)
+                    selected = desktop_data.select_batch_rows(batch.rows, month="2026-01")
+                    summary = desktop_data.filtered_summary(batch, selected)
+                    self.assertIn("无法确认这些文件的开票月份", summary)
+                    self.assertIn("价税合计 106.00 元", summary)
+                    report = desktop_data.save_batch(batch, self.root / "交接.xlsx", selected)
+                    rows = invoice_sheet_values(report)
+                    self.assertEqual((len(rows), rows[-1][12]), (3, "106.00"))
+                    self.assertEqual(rows[-1][13], "内层 ZIP 未展开；仅含筛选结果，非整批；空白=无可计入数值"
+                                                  "\n另有读取失败，未计入")
+                    for hidden in ("站点不可读.ofd", "未传完.zip", "附件组.zip"):
+                        self.assertNotIn(hidden, str(rows))
+                        self.assertNotIn(hidden, summary)
+                    with zipfile.ZipFile(report) as z:
+                        sheet = z.read("xl/worksheets/sheet1.xml").decode()
+                        self.assertIn('r="3" ht="30" customHeight="1"', sheet)
+                        self.assertIn('<autoFilter ref="A1:O2"/>', sheet)
+                        self.assertIn('<alignment wrapText="1"/>', z.read("xl/styles.xml").decode())
+                    failures = desktop_data.select_batch_rows(batch.rows, status="读取失败")
+                    failures_only = desktop_data.filtered_summary(batch, failures)
+                    self.assertNotIn("筛选范围外另有读取失败", failures_only)
+                    self.assertNotIn("另有读取失败", str(invoice_sheet_values(
+                        desktop_data.save_batch(batch, self.root / "全部.xlsx"))))
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(malformed.read_bytes(), b"")
+
     def test_nested_zip_notice_does_not_read_count_or_export_the_inner_archive(self):
         from ofdkit.batch import find_ofd_files, read_invoices
 
@@ -1587,6 +1627,24 @@ class WindowTest(unittest.TestCase):
                 self.assertGreaterEqual(label.winfo_width(), label.winfo_reqwidth())
                 self.assertGreaterEqual(label.winfo_height(), label.winfo_reqheight())
                 self.assertLessEqual(label.winfo_rootx() + label.winfo_width(), root.winfo_rootx() + root.winfo_width())
+            source.write_bytes(zip_parts({"甲.ofd": a, "查不到月份.ofd": b"", "乙组.zip": nested}))
+            window.check_batch.invoke()
+            wait(window)
+            window.filter_month.set("2026-01")
+            window.show_filtered_summary.invoke()
+            summary = next(widget for widget in root.winfo_children() if isinstance(widget, desktop.tk.Toplevel))
+            text = next(widget for widget in summary.winfo_children()[0].winfo_children()
+                        if isinstance(widget, desktop.ScrolledText))
+            self.assertIn("筛选范围外另有读取失败", text.get("1.0", "end"))
+            summary.destroy()
+            out = folder / "部分交接.xlsx"
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(out)):
+                shortcut()
+                wait(window)
+            cells = invoice_sheet_values(out)
+            self.assertEqual(cells[-1][12], "106.00")
+            self.assertIn("另有读取失败", cells[-1][13])
+            self.assertNotIn("查不到月份.ofd", str(cells))
             source.write_bytes(zip_parts({"甲.ofd": a, "乙.ofd": b}))
             window.check_batch.invoke()
             wait(window)
