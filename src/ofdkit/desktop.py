@@ -461,10 +461,8 @@ class _Window:
                 self.status.set(notice)
                 messagebox.showinfo("没有发票数据", notice, parent=self.root)
             else:
-                started = self._save_report_as(batch, None, title=f"导出 {source.name} 的发票数据",
-                                               filename=f"{source.stem[:64]}-发票数据")
-                if not started:
-                    self.status.set("已取消保存，未导出。")
+                self._save_report_as(batch, None, title=f"导出 {source.name} 的发票数据",
+                                     filename=f"{source.stem[:64]}-发票数据")
 
         self._start("正在读取当前文件的发票数据…", lambda: review_one_file(source), ready)
 
@@ -923,7 +921,7 @@ class _Window:
             title = ("导出筛选结果" if filtered else "导出全部已查记录") + "（不含内层 ZIP）"
         self._save_report_as(batch, rows, title=title, filename=filename)
 
-    def _save_report_as(self, batch: Batch, rows: tuple[BatchRow, ...] | None, *, title: str, filename: str) -> bool:
+    def _save_report_as(self, batch: Batch, rows: tuple[BatchRow, ...] | None, *, title: str, filename: str) -> None:
         name = filedialog.asksaveasfilename(
             parent=self.root, title=title, defaultextension=".xlsx",
             initialfile=filename, filetypes=[("Excel 工作簿", "*.xlsx"), ("CSV 文件", "*.csv")],
@@ -936,8 +934,9 @@ class _Window:
                     self._saved(path)
 
             self._start("正在导出…", lambda: save_batch(batch, Path(name), rows), saved)
-            return True
-        return False
+        else:
+            # A previous success may refer to a different export scope.
+            self.status.set("已取消保存，未导出。")
 
     def _saved(self, path: Path) -> None:
         self.status.set(f"已保存到 {path}")
