@@ -1127,6 +1127,25 @@ class DesktopTest(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 row.preview()
 
+    def test_cancelled_batch_export_replaces_previous_success_without_starting_a_write(self):
+        window = desktop._Window.__new__(desktop._Window)
+        window.root = desktop.tk.Tcl()
+        window.status = desktop.tk.StringVar(window.root)
+        window.busy = False
+        window._filter_timer = None
+        window._options_before_sample = ("", False)
+        window.batch = desktop_data.scan_invoice_sample("", False)
+        window.filtered_rows = desktop_data.select_batch_rows(window.batch.rows, status="无提醒")
+        window._start = unittest.mock.Mock()
+        for filtered, title in ((False, "导出全部记录"), (True, "导出筛选结果")):
+            with self.subTest(filtered=filtered):
+                window._saved(self.root / "旧整批.xlsx")
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value="") as save:
+                    window._choose_batch_destination(filtered=filtered)
+                self.assertEqual(save.call_args.kwargs["title"], title)
+                self.assertEqual(window.status.get(), "已取消保存，未导出。")
+                window._start.assert_not_called()
+
     def test_reader_starts_practice_only_before_a_source_has_been_chosen(self):
         window = desktop._Window.__new__(desktop._Window)
         window.tabs = unittest.mock.Mock()
@@ -2271,6 +2290,46 @@ class WindowTest(unittest.TestCase):
             self.assertFalse(window.reader_batch.winfo_manager())
 
     @isolated_on_macos
+    def test_cancelling_export_keeps_the_prior_file_and_filter_then_allows_retry(self):
+        _, window, wait = self._open_window()
+        window.reader_batch.invoke()
+        wait(window)
+        batch = window.batch
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            full = folder / "整批.xlsx"
+            for status, action, title in (
+                ("全部记录", lambda: window._shortcut_save(None), "导出全部记录"),
+                ("无提醒", window.export_all.invoke, "导出全部记录"),
+                ("无提醒", window.export_filtered.invoke, "导出筛选结果"),
+                ("无提醒", lambda: window._shortcut_save(None), "导出筛选结果"),
+            ):
+                with self.subTest(status=status, title=title):
+                    with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(full)):
+                        window.export_all.invoke()
+                        wait(window)
+                    self.assertIn(str(full), window.status.get())
+                    original = full.read_bytes()
+                    window.filter_status.set(status)
+                    with patch.object(desktop.filedialog, "asksaveasfilename", return_value="") as cancel:
+                        action()  # Before the filter debounce fires.
+                        wait(window)
+                    self.assertEqual(cancel.call_args.kwargs["title"], title)
+                    self.assertEqual(window.status.get(), "已取消保存，未导出。")
+                    self.assertIs(window.batch, batch)
+                    self.assertEqual(window.filter_status.get(), status)
+                    self.assertEqual(list(folder.iterdir()), [full])
+                    self.assertEqual(full.read_bytes(), original)
+            self.assertEqual([row.total for row in window.filtered_rows], ["53.00"])
+            filtered = folder / "筛选.xlsx"
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(filtered)):
+                window._shortcut_save(None)
+                wait(window)
+            self.assertIn(str(filtered), window.status.get())
+            self.assertEqual(invoice_sheet_values(filtered)[2][12], "53.00")
+            self.assertEqual(invoice_sheet_values(full)[4][12], "265.00")
+
+    @isolated_on_macos
     def test_after_practice_folder_export_keeps_the_same_zip_as_direct_selection(self):
         from .test_batch import invoice_ofd
 
@@ -2445,6 +2504,12 @@ class WindowTest(unittest.TestCase):
                     self.assertIn(path.name, strings)
                     self.assertNotIn(files[1 - index].name, strings)
                     self.assertNotIn("练习甲副本", strings)
+                previous = target.read_bytes()
+                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=""):
+                    window.export_current.invoke()
+                    wait(window)
+                self.assertEqual(window.status.get(), "已取消保存，未导出。")
+                self.assertEqual(target.read_bytes(), previous)
                 self.assertEqual(path.read_bytes(), originals[index])
                 self.assertIs(window.batch, prior)
                 self.assertEqual((window.filter_status.get(), window.filter_query.get()), ("读取失败", "旧筛选"))
