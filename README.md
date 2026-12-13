@@ -6,7 +6,7 @@
 
 [下载 Windows 64 位便携版](https://github.com/Edgar-311/ofdkit/releases/latest)。在发布说明顶部点击 Windows 64 位便携版的 ZIP 链接，完整解压后双击 `ofdkit.exe`。
 
-**先用虚构发票试一次：** 打开“批量复核”，点“试用发票样例”，看到 3 条记录后点“导出全部…”。不用准备自己的发票，也不用安装 Python。[桌面操作指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md)
+**先用虚构发票试一次：** 启动后点“试用发票样例”，看到 3 条记录后点“导出全部…”，选择保存位置。旧版请先打开“批量复核”。不用准备自己的发票，也不用安装 Python。[桌面操作指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md)
 
 遇到问题？[告诉我们卡在哪一步](https://github.com/Edgar-311/ofdkit/issues/new?template=bug_report.yml)。反馈公开，只写文字，不传文件或截图。
 
@@ -53,8 +53,8 @@ A lightweight Python toolkit for reading OFD documents (GB/T 33190, the Chinese 
 
 ## 快速上手 / Quick start
 
-只用鼠标导出 Excel，按页首的便携版步骤即可。想读一份普通 OFD，可在“查看 OFD”里点“试用样例”，打开三页阅读样例。下面的安装步骤适用于命令行、Python 库和 AI 接入。
-On Windows x64, use the portable app to try the invoice-to-Excel example. The separate sample in the OFD viewer is for reading text. Install the Python package for the CLI, library or AI integrations.
+只用鼠标导出 Excel，按页首的便携版步骤即可。想读一份普通 OFD，可在“查看 OFD”里点“文字样例”，打开三页阅读样例。下面的安装步骤适用于命令行、Python 库和 AI 接入。
+On Windows x64, launch the portable app, select “试用发票样例” (try sample invoices), then “导出全部…” (export all) and choose where to save the workbook. On older versions, open “批量复核” (batch review) first. “文字样例” is a separate reading example. Install the Python package for the CLI, library or AI integrations.
 
 第一次用命令行？先看 [Windows 新手指南](https://github.com/Edgar-311/ofdkit/blob/main/docs/quickstart.zh-CN.md)：包含普通测试样例、带空格的路径写法、Excel 输出位置和常见报错处理。
 New to the command line? The [Windows beginner guide (Chinese)](https://github.com/Edgar-311/ofdkit/blob/main/docs/quickstart.zh-CN.md) includes a synthetic sample and troubleshooting.
