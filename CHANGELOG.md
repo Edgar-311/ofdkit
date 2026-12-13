@@ -5,6 +5,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.12.6] - 2026-12-13
+
+### Fixed
+
+- 取消整批或筛选导出后，状态栏会明确提示未导出，不再保留上一次保存成功的路径。
+- Cancelling a batch export, including a filtered save via Ctrl+S or
+  Command+S, now clears the previous success message. The previous file and
+  the current filter stay unchanged.
+
 ## [0.12.5] - 2026-12-13
 
 ### Added
