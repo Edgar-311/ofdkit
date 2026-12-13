@@ -80,6 +80,17 @@ def main() -> int:
                             or sheet.findtext('.//{*}c[@r="M6"]/{*}v') != "159.00"):
                         return 2
                 first_batch = window.batch
+                # Cancelling a filtered save must not leave the full workbook's success visible.
+                original = first.read_bytes()
+                window.filter_status.set("无提醒")
+                try:
+                    filedialog.asksaveasfilename = lambda **kw: ""
+                    window._shortcut_save(None)
+                finally:
+                    filedialog.asksaveasfilename = dialog
+                if (window.status.get() != "已取消保存，未导出。" or first.read_bytes() != original
+                        or [row.total for row in window.filtered_rows] != ["53.00"]):
+                    return 2
                 window.tabs.select(window.reader_tab)
                 window.open_sample.invoke()
                 if (not wait_for_job() or not window.preview or window.preview.pages != sample.pages
