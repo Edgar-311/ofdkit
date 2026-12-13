@@ -4,9 +4,9 @@
 
 ## 便携版，解压后双击运行
 
-使用 64 位 x86 Windows 时，可以在 [GitHub 的发布页](https://github.com/Edgar-311/ofdkit/releases/latest) 下载 `ofdkit-*-windows-x64.zip`。将 ZIP 完整解压，再双击文件夹里的 `ofdkit.exe`。保留同一目录下的 `_internal` 文件夹。点击“试用样例”可以先看一份三页的普通文档。
+使用 64 位 x86 Windows 时，可以在 [GitHub 的发布页](https://github.com/Edgar-311/ofdkit/releases/latest) 下载 `ofdkit-*-windows-x64.zip`。将 ZIP 完整解压，再双击文件夹里的 `ofdkit.exe`。保留同一目录下的 `_internal` 文件夹。点击“文字样例”可以先看一份三页的普通文档。
 
-想先导出 Excel？在“批量复核”点“试用发票样例”，看到 3 条虚构记录后点“导出全部…”。[查看练习结果](desktop.zh-CN.md)或[反馈问题（公开，仅文字）](https://github.com/Edgar-311/ofdkit/issues/new?template=bug_report.yml)。便携版不需要安装 Python。
+想先导出 Excel？点“试用发票样例”（旧版请先打开“批量复核”），看到 3 条虚构记录后点“导出全部…”，选择保存位置。[查看练习结果](desktop.zh-CN.md)或[反馈问题（公开，仅文字）](https://github.com/Edgar-311/ofdkit/issues/new?template=bug_report.yml)。便携版不需要安装 Python。
 
 便携版适合用鼠标查看文字和导出报表。命令行、Python 库和 AI 接入按下面的方式安装。便携 ZIP 提供 `.sha256` 校验文件，Windows 可用 `Get-FileHash .\下载的文件.zip -Algorithm SHA256` 对照结果。
 
