@@ -1127,6 +1127,29 @@ class DesktopTest(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 row.preview()
 
+    def test_reader_starts_practice_only_before_a_source_has_been_chosen(self):
+        window = desktop._Window.__new__(desktop._Window)
+        window.tabs = unittest.mock.Mock()
+        window.batch_tab = object()
+        window._choose_invoice_sample = unittest.mock.Mock()
+        window.busy = True
+        window.source = window._options_before_sample = None
+        window._open_reader_batch()
+        window.tabs.select.assert_not_called()
+        window._choose_invoice_sample.assert_not_called()
+        window.busy = False
+        for source, options in ((self.root, None), (None, ("", False)), (None, None)):
+            with self.subTest(source=source, options=options):
+                window.source, window._options_before_sample = source, options
+                window._open_reader_batch()
+                window.tabs.select.assert_called_once_with(window.batch_tab)
+                window.tabs.select.reset_mock()
+                if source is None and options is None:
+                    window._choose_invoice_sample.assert_called_once_with()
+                else:
+                    window._choose_invoice_sample.assert_not_called()
+                window._choose_invoice_sample.reset_mock()
+
     def test_bundled_sample_opens_without_selecting_user_files(self):
         demo = desktop_data.sample_preview()
         self.assertIsNone(demo.source)
@@ -2185,6 +2208,67 @@ class WindowTest(unittest.TestCase):
             window.copy_source.invoke()
             clear.assert_not_called()
             append.assert_not_called()
+
+    @isolated_on_macos
+    def test_reader_offers_invoice_practice_without_replacing_a_batch(self):
+        _, window, wait = self._open_window()
+        self.assertEqual(window.tabs.select(), str(window.reader_tab))
+        self.assertEqual(window.open_sample.cget("text"), "文字样例")
+        self.assertEqual(window.reader_batch.cget("text"), "试用发票样例")
+        self.assertTrue(window.reader_batch.winfo_manager())
+        self.assertFalse(window.export_current.winfo_manager())
+        window.buyer.set("虚构单位")
+        window.exclude_duplicates.set(True)
+        window.reader_batch.invoke()
+        self.assertTrue(window.reader_batch.instate(["disabled"]))
+        wait(window)
+        self.assertEqual(window.tabs.select(), str(window.batch_tab))
+        self.assertEqual(len(window.filtered_rows), 3)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            output = folder / "练习.xlsx"
+            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)) as save:
+                window.export_all.invoke()
+                wait(window)
+            self.assertEqual(save.call_args.kwargs["initialfile"], "样例发票汇总")
+            values = invoice_sheet_values(output)
+            self.assertEqual([values[i][12] for i in (4, 5)], ["265.00", "159.00"])
+            window.filter_status.set("无提醒")
+            window._apply_filter()
+            practice = window.batch
+            window.tabs.select(window.reader_tab)
+            window.open_sample.invoke()
+            wait(window)
+            self.assertEqual(len(window.preview.pages), 3)
+            self.assertEqual(window.reader_batch.cget("text"), "返回批量复核")
+            window.reader_batch.invoke()
+            self.assertEqual(window.tabs.select(), str(window.batch_tab))
+            self.assertIs(window.batch, practice)
+            self.assertEqual(len(window.filtered_rows), 1)
+
+            document = folder / "自选.ofd"
+            document.write_bytes(practice_document("000222"))
+            window.open_path(folder)
+            self.assertEqual(window.buyer.get(), "虚构单位")
+            self.assertTrue(window.exclude_duplicates.get())
+            window.check_batch.invoke()
+            wait(window)
+            window.filter_query.set("自选")
+            window._apply_filter()
+            window.batch_table.selection_set("0")
+            selected = window._selected_batch_row()
+            self.assertIsNotNone(selected)
+            window.tabs.select(window.reader_tab)
+            window.reader_batch.invoke()
+            self.assertEqual(window.tabs.select(), str(window.batch_tab))
+            self.assertEqual(window.source, folder)
+            self.assertEqual(window.filter_query.get(), "自选")
+            self.assertIs(window._selected_batch_row(), selected)
+            window.open_path(document)
+            wait(window)
+            self.assertTrue(window.export_current.winfo_manager())
+            self.assertTrue(window.export_current.instate(["!disabled"]))
+            self.assertFalse(window.reader_batch.winfo_manager())
 
     @isolated_on_macos
     def test_after_practice_folder_export_keeps_the_same_zip_as_direct_selection(self):

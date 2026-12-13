@@ -5,6 +5,18 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.12.5] - 2026-12-13
+
+### Added
+
+- 桌面首页可直接试用发票样例并导出 Excel。已有批次时，入口只返回原批次，不重置筛选。
+  普通文档样例改名为“文字样例”，便携包内附首次导出步骤。
+
+- Start the built-in invoice-to-Excel exercise directly from the desktop
+  reader. With a batch already selected the shortcut returns to that batch
+  without replacing its filters. The separate text sample is now labelled
+  “文字样例”, and the Windows ZIP includes the first export steps.
+
 ## [0.12.4] - 2026-12-13
 
 ### Added

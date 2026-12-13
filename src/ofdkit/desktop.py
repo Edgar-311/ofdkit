@@ -133,7 +133,7 @@ class _Window:
 
         footer = ttk.Frame(layout)
         footer.pack(fill="x", pady=(8, 0))
-        self.status = tk.StringVar(value="打开 OFD，或用内置样例试用。")
+        self.status = tk.StringVar(value="打开 OFD 阅读文字，或用内置发票样例导出 Excel。")
         ttk.Label(footer, textvariable=self.status, wraplength=650).pack(side="left", fill="x", expand=True)
         self.progress = ttk.Progressbar(footer, mode="indeterminate", length=86)
         self.progress.pack(side="right", padx=(8, 0))
@@ -149,7 +149,7 @@ class _Window:
         controls = ttk.Frame(tab)
         controls.pack(fill="x", pady=(0, 6))
         self.open_file = self._button(controls, "打开 OFD…", self._choose_document)
-        self.open_sample = self._button(controls, "试用样例", self._choose_sample)
+        self.open_sample = self._button(controls, "文字样例", self._choose_sample)
         self.recent_button = ttk.Menubutton(controls, text="本次打开")
         self.recent_menu = tk.Menu(self.recent_button, tearoff=False)
         self.recent_button.configure(menu=self.recent_menu)
@@ -165,9 +165,12 @@ class _Window:
         self.document_name = tk.StringVar(value="尚未打开文件")
         current = ttk.Frame(tab)
         current.pack(fill="x", pady=(0, 6))
+        current.columnconfigure(0, weight=1)
+        ttk.Label(current, textvariable=self.document_name, wraplength=560).grid(row=0, column=0, sticky="w")
         self.export_current = ttk.Button(current, text="导出发票数据…", command=self._export_current_invoice)
-        self.export_current.pack(side="right")
-        ttk.Label(current, textvariable=self.document_name, wraplength=560).pack(side="left", fill="x", expand=True)
+        self.export_current.grid(row=0, column=1, sticky="e")
+        self.reader_batch = ttk.Button(current, command=self._open_reader_batch)
+        self.reader_batch.grid(row=0, column=1, sticky="e")
 
         find = ttk.Frame(tab)
         find.pack(fill="x", pady=(0, 6))
@@ -184,7 +187,8 @@ class _Window:
 
         self.preview_text = self._text_area(tab, height=6, expand=True)
         self.preview_text.tag_configure("match", background="#ffe69c", foreground="#171717")
-        self._display(self.preview_text, "打开 OFD 后，提取出的文字会按页显示。")
+        self._display(self.preview_text, "打开 OFD 后，提取出的文字会按页显示。\n\n"
+                      "第一次导出 Excel？可用 3 条虚构发票记录练习，不需要准备自己的文件。")
 
         pages = ttk.Frame(tab)
         pages.pack(fill="x", pady=(6, 0))
@@ -611,6 +615,17 @@ class _Window:
         if name:
             self._set_batch_source(Path(name))
 
+    def _has_batch_source(self) -> bool:
+        return self.source is not None or self._options_before_sample is not None
+
+    def _open_reader_batch(self) -> None:
+        if self.busy:
+            return
+        self.tabs.select(self.batch_tab)
+        # The reader shortcut is a way back, never a reason to replace a selected batch.
+        if not self._has_batch_source():
+            self._choose_invoice_sample()
+
     def _choose_invoice_sample(self) -> None:
         if self.busy:
             return
@@ -987,12 +1002,22 @@ class _Window:
         batch = active and self.batch is not None
         row = self._selected_batch_row()
         snapshot = self.preview is not None and self.preview.batch_label is not None
+        has_source = self._has_batch_source()
+        opened_file = self.preview is not None and self.preview.source is not None
+        if opened_file:
+            self.reader_batch.grid_remove()
+            self.export_current.grid()
+        else:
+            self.export_current.grid_remove()
+            self.reader_batch.configure(text="返回批量复核" if has_source else "试用发票样例")
+            self.reader_batch.grid()
         can_restore = self._before_failure_filter is not None
         self.only_read_failures.configure(text="返回原筛选" if can_restore else "只看读取失败")
         states = (
             (self.open_selected, batch and row is not None and row.local_source is not None),
             (self.copy_source, batch and self._filter_timer is None and row is not None and row.source_path is not None),
             (self.diagnostic_button, active and not snapshot), (self.export_current, active and self._invoice_source is not None),
+            (self.reader_batch, active and not opened_file),
             (self.open_file, active), (self.open_sample, active), (self.recent_button, active and bool(self.recent_files)),
             (self.previous_page, reader and self.page_index > 0),
             (self.next_page, reader and self.page_index + 1 < len(pages)),
@@ -1003,7 +1028,7 @@ class _Window:
             (self.try_invoice_sample, active), (self.select_folder, active), (self.select_zip, active),
             (self.recursion_toggle, active and self.source_is_folder),
             (self.duplicate_toggle, active), (self.buyer_entry, active),
-            (self.check_batch, active and (self.source is not None or self._options_before_sample is not None)),
+            (self.check_batch, active and has_source),
             (self.export_all, batch and bool(self.batch.rows)), (self.export_filtered, batch and bool(self.filtered_rows)),
             (self.show_summary, batch),
             (self.show_filtered_summary, batch),

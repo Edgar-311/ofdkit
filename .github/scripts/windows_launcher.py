@@ -8,6 +8,7 @@ def main() -> int:
         import time
         import tkinter
         import warnings
+        import xml.etree.ElementTree as ET
         from dataclasses import replace
         from importlib import resources
         from pathlib import Path
@@ -30,7 +31,6 @@ def main() -> int:
             root.clipboard_append = copied.append
             window = _Window(root)
             sample = sample_preview()
-            window._preview_ready(sample)
             root.update_idletasks()
             if len(sample.pages) != 3 or not all(sample.pages):
                 return 2
@@ -58,6 +58,36 @@ def main() -> int:
                         time.sleep(0.01)
                     return not window.busy
 
+                # First run: reach the invoice exercise directly from the initial reader.
+                if window.tabs.select() != str(window.reader_tab) or not window.reader_batch.winfo_manager():
+                    return 2
+                window.reader_batch.invoke()
+                if (not wait_for_job() or window.tabs.select() != str(window.batch_tab)
+                        or len(window.filtered_rows) != 3):
+                    return 2
+                first = folder / "首次导出.xlsx"
+                dialog = filedialog.asksaveasfilename
+                try:
+                    filedialog.asksaveasfilename = lambda **kw: str(first) if kw["initialfile"] == "样例发票汇总" else ""
+                    window.export_all.invoke()
+                finally:
+                    filedialog.asksaveasfilename = dialog
+                if not wait_for_job() or not first.exists():
+                    return 2
+                with ZipFile(first) as workbook:
+                    sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+                    if (sheet.findtext('.//{*}c[@r="M5"]/{*}v') != "265.00"
+                            or sheet.findtext('.//{*}c[@r="M6"]/{*}v') != "159.00"):
+                        return 2
+                first_batch = window.batch
+                window.tabs.select(window.reader_tab)
+                window.open_sample.invoke()
+                if (not wait_for_job() or not window.preview or window.preview.pages != sample.pages
+                        or window.reader_batch.cget("text") != "返回批量复核"):
+                    return 2
+                window.reader_batch.invoke()
+                if window.tabs.select() != str(window.batch_tab) or window.batch is not first_batch:
+                    return 2
                 window.recursive.set(True)
                 for source, expected_path, expected in (
                     (folder, standalone, standalone.name),

@@ -18,13 +18,17 @@ LAUNCHER = Path(__file__).with_name("windows_launcher.py")
 INSTRUCTIONS = """\
 ofdkit · Windows 便携版
 
-1. 将 ZIP 完整解压到一个文件夹。
-2. 双击文件夹中的 ofdkit.exe。在窗口中选择 OFD，或选择文件夹、ZIP 批量导出。
-3. 请将 _internal 文件夹和 ofdkit.exe 放在一起。
+1. 将 ZIP 完整解压，保留 ofdkit.exe 旁边的 _internal 文件夹。
+2. 双击 ofdkit.exe，点“试用发票样例”，程序会在“批量复核”里列出 3 条虚构记录。
+3. 点“导出全部…”，选择保存位置。“样例发票汇总.xlsx”的默认价税合计为 265.00 元，含 1 份重复副本。
+
+想排除副本？勾选“合计时排除一致的重复发票”，点“检查文件”后重新导出。3 行都保留，合计只算 159.00 元。
+想换成自己的文件？在“批量复核”里选择文件夹或 ZIP，按需调整核对选项，再点“检查文件”。
+只看一份文档的文字，请在“查看 OFD”里点“打开 OFD…”。
 
 此版本适用于 64 位 x86 Windows，文件在本机处理。打开不需要安装 Python。
 项目主页：https://github.com/Edgar-311/ofdkit
-说明：https://github.com/Edgar-311/ofdkit/blob/main/docs/quickstart.zh-CN.md
+说明：https://github.com/Edgar-311/ofdkit/blob/main/docs/desktop.zh-CN.md
 """
 
 
