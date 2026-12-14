@@ -913,6 +913,15 @@ class _Window:
         if rows == ():
             self.status.set("当前没有可以导出的记录。")
             return
+        export_rows = batch.rows if rows is None else rows
+        if batch.read_failures and any(row.result.invoice is not None for row in export_rows):
+            notice = f"整批有 {batch.read_failures} 条读取失败，失败记录不计入金额。"
+            if batch.has_nested_zips:
+                notice += "\n另有内层 ZIP 未展开，也不计入金额。"
+            notice += "\n\n继续导出？如需先定位问题，选“否”后点“只看读取失败”。"
+            if not messagebox.askyesno("部分文件未读到", notice, default="no", parent=self.root):
+                self.status.set("已取消，未导出。可点“只看读取失败”查看。")
+                return
         filename = "筛选结果" if filtered else "发票汇总"
         if self._options_before_sample is not None:
             filename = "样例" + filename
