@@ -13,7 +13,7 @@ def main() -> int:
         from importlib import resources
         from pathlib import Path
         from tempfile import TemporaryDirectory
-        from tkinter import filedialog
+        from tkinter import filedialog, messagebox
         from zipfile import ZipFile
 
         from ofdkit.batch import InvoiceFile
@@ -164,11 +164,26 @@ def main() -> int:
                 window.month_combo.current(1)
                 monthly = folder / "按月.xlsx"
                 dialog = filedialog.asksaveasfilename
+                confirm = messagebox.askyesno
+                prompts = []
+
+                def accept_warning(title, text, **kwargs):
+                    prompts.append((title, text, kwargs.get("default")))
+                    return len(prompts) == 2  # First decline, then confirm the same scope.
+
                 try:
                     filedialog.asksaveasfilename = lambda **kw: str(monthly) if kw["title"] == "导出筛选结果" else ""
+                    messagebox.askyesno = accept_warning
                     window._shortcut_save(None)  # Save before the filter timer fires.
+                    if monthly.exists() or window.busy or "已取消，未导出" not in window.status.get():
+                        return 2
+                    window._shortcut_save(None)
                 finally:
+                    messagebox.askyesno = confirm
                     filedialog.asksaveasfilename = dialog
+                if (len(prompts) != 2 or prompts[0] != prompts[1] or prompts[0][0] != "部分文件未读到"
+                        or "失败记录不计入金额" not in prompts[0][1] or prompts[0][2] != "no"):
+                    return 2
                 if (not wait_for_job() or not monthly.exists() or window.filter_month.get() != "2026-01"
                         or len(window.filtered_rows) != 3):
                     return 2
