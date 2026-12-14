@@ -5,6 +5,14 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- 同一批有读取失败且本次会导出发票时，保存前明确提示失败条数不计入金额；
+  按月份或关键词筛选隐藏失败项时也会提醒。只导出问题清单不拦截。
+- Before exporting invoices from a batch with read failures, the desktop reports
+  the batch-wide failure count, even if filters hide failures. Failure-only
+  exports stay available without an extra prompt.
+
 ## [0.12.6] - 2026-12-13
 
 ### Fixed
