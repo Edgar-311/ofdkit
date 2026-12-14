@@ -1604,12 +1604,19 @@ class WindowTest(unittest.TestCase):
 
             def export(name, expected_title, *, all_button=False):
                 output = folder / (name + ".xlsx")
-                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)) as dialog:
+                with (
+                    patch.object(desktop.messagebox, "askyesno", return_value=True) as incomplete,
+                    patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)) as dialog,
+                ):
                     if all_button:
                         window.export_all.invoke()
                     else:
                         root.event_generate(key)
                     dialog.assert_called_once()
+                    if name == "按状态":
+                        incomplete.assert_not_called()
+                    else:
+                        incomplete.assert_called_once()
                     self.assertEqual(dialog.call_args.kwargs["title"], expected_title)
                 wait(window)
                 values = invoice_sheet_values(output)
