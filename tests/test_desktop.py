@@ -1566,8 +1566,12 @@ class WindowTest(unittest.TestCase):
                 for button, count, total, reference in ((window.export_all, 8, "344.50", None),
                                                        (window.export_filtered, 2, "212.00", "106.00")):
                     output = folder / f"结果{count}.xlsx"
-                    with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)):
+                    with (
+                        patch.object(desktop.messagebox, "askyesno", return_value=True) as notice,
+                        patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)),
+                    ):
                         button.invoke()
+                        notice.assert_called_once()
                     wait(window)
                     with zipfile.ZipFile(output) as workbook:
                         ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -1604,12 +1608,19 @@ class WindowTest(unittest.TestCase):
 
             def export(name, expected_title, *, all_button=False):
                 output = folder / (name + ".xlsx")
-                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)) as dialog:
+                with (
+                    patch.object(desktop.messagebox, "askyesno", return_value=True) as incomplete,
+                    patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(output)) as dialog,
+                ):
                     if all_button:
                         window.export_all.invoke()
                     else:
                         root.event_generate(key)
                     dialog.assert_called_once()
+                    if name == "按状态":
+                        incomplete.assert_not_called()
+                    else:
+                        incomplete.assert_called_once()
                     self.assertEqual(dialog.call_args.kwargs["title"], expected_title)
                 wait(window)
                 values = invoice_sheet_values(output)
@@ -1729,9 +1740,13 @@ class WindowTest(unittest.TestCase):
             summary.destroy()
             root.update()
             out = folder / "部分交接.xlsx"
-            with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(out)):
+            with (
+                patch.object(desktop.messagebox, "askyesno", return_value=True) as notice,
+                patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(out)),
+            ):
                 shortcut()
                 wait(window)
+                self.assertIn("内层 ZIP 未展开", notice.call_args.args[1])
             cells = invoice_sheet_values(out)
             self.assertEqual(cells[-1][12], "106.00")
             self.assertIn("另有读取失败", cells[-1][13])
@@ -1865,7 +1880,10 @@ class WindowTest(unittest.TestCase):
 
             def save(button=None):
                 target = folder / "交接.xlsx"
-                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(target)) as dialog:
+                with (
+                    patch.object(desktop.messagebox, "askyesno", return_value=True),
+                    patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(target)) as dialog,
+                ):
                     if button is None:
                         root.event_generate(key)
                     else:
@@ -2439,8 +2457,12 @@ class WindowTest(unittest.TestCase):
 
             for button, count in ((window.export_filtered, 1), (window.export_all, 251)):
                 target = directory / f"{count}.csv"
-                with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(target)):
+                with (
+                    patch.object(desktop.messagebox, "askyesno", return_value=True) as notice,
+                    patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(target)),
+                ):
                     button.invoke()
+                    self.assertEqual(notice.call_count, int(count == 251))
                 wait(window)
                 with target.open(encoding="utf-8-sig", newline="") as stream:
                     rows = list(csv.DictReader(stream))
