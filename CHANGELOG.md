@@ -5,6 +5,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.12.7] - 2026-12-14
+
 ### Fixed
 
 - 同一批有读取失败且本次会导出发票时，保存前明确提示失败条数不计入金额；
