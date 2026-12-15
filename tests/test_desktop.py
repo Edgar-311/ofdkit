@@ -2371,7 +2371,7 @@ class WindowTest(unittest.TestCase):
                 wait(window)
                 rows = invoice_sheet_values(report)
                 self.assertEqual(rows[-1][12], expected)
-                self.assertEqual([r[12] for r in rows if r[14] == str(package)], ["53.00"])
+                self.assertEqual([r[12] for r in rows if r[14] == package.name], ["53.00"])
 
     @isolated_on_macos
     def test_folder_zip_failure_can_be_found_exported_and_rechecked(self):
@@ -2402,7 +2402,7 @@ class WindowTest(unittest.TestCase):
                 window.export_filtered.invoke()
             wait(window)
             header, row, footer = invoice_sheet_values(report)
-            self.assertEqual(row[header.index("文件")], str(archive))
+            self.assertEqual(row[header.index("文件")], archive.name)
             self.assertIsNone(footer[header.index("价税合计")])
             archive.write_bytes(complete)
             window.check_batch.invoke()

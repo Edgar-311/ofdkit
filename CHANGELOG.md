@@ -5,6 +5,14 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- 桌面导出的 Excel 和 CSV 不再带上本机上级目录。保留子目录及 ZIP 内位置；
+  同一压缩包内位置相同的记录另标原始序号。含路径的错误详情留在本机。
+- Desktop Excel and CSV exports use relative source labels, not the computer's
+  parent directories. Subfolders and ZIP member paths remain visible. Identical
+  ZIP labels retain their entry numbers. Path-bearing diagnostics stay local.
+
 ## [0.12.7] - 2026-12-14
 
 ### Fixed

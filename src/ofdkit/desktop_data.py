@@ -478,13 +478,37 @@ def filtered_summary(batch: Batch, rows: Sequence[BatchRow]) -> str:
     return "\n".join(lines)
 
 
-def save_batch(batch: Batch, destination: Path, rows: Sequence[BatchRow] | None = None) -> Path:
-    """Save all inputs or all matching rows, keeping source paths guarded in both cases."""
+def _desktop_results(batch: Batch, rows: Sequence[BatchRow], *, xlsx: bool) -> list[InvoiceFile]:
+    """Export labels, not local paths. Never change scan results or the paths used for input checks."""
+    # A ZIP can contain multiple entries with the same label. Filtering must
+    # not lose their original positions, even if only one of them is exported.
+    members = Counter(row.file for row in batch.rows if row.archive_ordinal is not None)
+    results = []
+    for row in rows:
+        path = Path(row.file)
+        label = path.name if path.anchor else row.file
+        if row.archive_ordinal is not None and members[row.file] > 1:
+            label += f"（包内第 {row.archive_ordinal} 项）"
+        # Errors from the OS can quote full filenames, including escaped
+        # Windows paths. Keep those diagnostics in the local review only.
+        error = row.result.error
+        if error and ("/" in error or "\\" in error):
+            error = "请在本机查看读取失败详情。" if xlsx else "read failed; see desktop details"
+        results.append(replace(row.result, file=label, error=error))
+    return results
+
+
+def save_batch(batch: Batch, destination: Path, rows: Sequence[BatchRow] | None = None, *,
+               relative_sources: bool = False) -> Path:
+    """Save all or matching rows; desktop exports opt into relative source labels."""
     path = output_path(destination, batch.sources)
     suffix = path.suffix.lower()
     if suffix not in (".xlsx", ".csv"):
         raise ValueError("请选择以 .xlsx 或 .csv 结尾的文件名。")
-    results = batch.results if rows is None else [row.result for row in rows]
+    if relative_sources:
+        results = _desktop_results(batch, batch.rows if rows is None else rows, xlsx=suffix == ".xlsx")
+    else:
+        results = batch.results if rows is None else [row.result for row in rows]
     if not results:
         raise ValueError("没有可以导出的记录。")
     with atomic_output(path) as stream:

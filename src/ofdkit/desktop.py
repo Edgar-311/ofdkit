@@ -942,7 +942,7 @@ class _Window:
                 else:
                     self._saved(path)
 
-            self._start("正在导出…", lambda: save_batch(batch, Path(name), rows), saved)
+            self._start("正在导出…", lambda: save_batch(batch, Path(name), rows, relative_sources=True), saved)
         else:
             # A previous success may refer to a different export scope.
             self.status.set("已取消保存，未导出。")

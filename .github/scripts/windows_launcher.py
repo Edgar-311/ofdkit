@@ -150,9 +150,22 @@ def main() -> int:
                 window.copy_source.invoke()
                 if copied != [str(partial.absolute())]:
                     return 2
-                subset = save_batch(window.batch, folder / "失败记录.xlsx", window.filtered_rows)
+                subset = folder / "失败记录.xlsx"
+                confirm = messagebox.askyesno
+                try:
+                    # A failure-only export must never wait for an unattended confirmation.
+                    messagebox.askyesno = lambda *args, **kw: False
+                    filedialog.asksaveasfilename = lambda **kw: str(subset)
+                    window.export_filtered.invoke()
+                finally:
+                    messagebox.askyesno = confirm
+                    filedialog.asksaveasfilename = dialog
+                if not wait_for_job() or not subset.exists():
+                    return 2
                 with ZipFile(subset) as workbook:
-                    if "仅含筛选结果，非整批" not in workbook.read("xl/sharedStrings.xml").decode("utf-8"):
+                    strings = workbook.read("xl/sharedStrings.xml").decode("utf-8")
+                    labels = {t.text for t in ET.fromstring(strings).iterfind(".//{*}t")}
+                    if "仅含筛选结果，非整批" not in strings or partial.name not in labels:
                         return 2
                 # Mix the bundled invoices with the undated documents and failures above.
                 practice = resources.files("ofdkit").joinpath("samples").joinpath("invoice-practice.zip")
@@ -163,8 +176,6 @@ def main() -> int:
                     return 2
                 window.month_combo.current(1)
                 monthly = folder / "按月.xlsx"
-                dialog = filedialog.asksaveasfilename
-                confirm = messagebox.askyesno
                 prompts = []
 
                 def accept_warning(title, text, **kwargs):
@@ -189,7 +200,9 @@ def main() -> int:
                     return 2
                 with ZipFile(monthly) as workbook:
                     strings = workbook.read("xl/sharedStrings.xml").decode("utf-8")
+                    labels = {t.text for t in ET.fromstring(strings).iterfind(".//{*}t")}
                     if ("仅含筛选结果，非整批" not in strings or "未完成.zip" in strings
+                            or str(Path("练习.zip") / "01_练习甲.ofd") not in labels
                             or b"<v>265.00</v>" not in workbook.read("xl/worksheets/sheet1.xml")):
                         return 2
                 # Read the two real dialogs in the frozen app, not just the data helpers.
