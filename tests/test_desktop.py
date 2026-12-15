@@ -1211,6 +1211,34 @@ class DesktopTest(unittest.TestCase):
                     window._choose_invoice_sample.assert_not_called()
                 window._choose_invoice_sample.reset_mock()
 
+    @unittest.skipIf(desktop.tk is None, "Tk is unavailable")
+    def test_leaving_practice_notifies_only_for_changed_options_without_exposing_names(self):
+        window = desktop._Window.__new__(desktop._Window)
+        root = desktop.tk.Tcl()
+        window.status = desktop.tk.StringVar(root)
+        window.buyer = desktop.tk.StringVar(root)
+        window.exclude_duplicates = desktop.tk.BooleanVar(root)
+        window.batch_source = desktop.tk.StringVar(root)
+        window._clear_batch = unittest.mock.Mock()
+        window._reset_source_filters = unittest.mock.Mock()
+        source = self.root / "合成材料.zip"
+        with patch.object(desktop, "messagebox") as dialogs:
+            for prior, expected in ((None, False), (("", True), False), (("", False), True), (("合成购买方", True), True)):
+                with self.subTest(prior=prior):
+                    window._scope_notice = ""
+                    window.source = None
+                    window._options_before_sample = prior
+                    window.buyer.set("")
+                    window.exclude_duplicates.set(True)
+                    window._set_batch_source(source)
+                    restored = prior if prior is not None else ("", True)
+                    self.assertEqual((window.buyer.get(), window.exclude_duplicates.get()), restored)
+                    status = window.status.get()
+                    self.assertEqual("恢复练习前" in status, expected)
+                    self.assertNotIn(source.name, status)
+                    self.assertNotIn("合成购买方", status)
+            self.assertEqual(dialogs.mock_calls, [])
+
     def test_bundled_sample_opens_without_selecting_user_files(self):
         demo = desktop_data.sample_preview()
         self.assertIsNone(demo.source)

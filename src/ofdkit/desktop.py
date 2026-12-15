@@ -642,8 +642,11 @@ class _Window:
         self._reset_filters()
 
     def _set_batch_source(self, name: Path) -> None:
+        prompt = "可以检查文件，或先选择核对选项。"
         if self._options_before_sample is not None:
             buyer, exclude = self._options_before_sample
+            if self.buyer.get() != buyer or self.exclude_duplicates.get() != exclude:
+                prompt = "已恢复练习前的设置。请核对购买方和排重选项，再点“检查文件”。"
             self._options_before_sample = None
             self.buyer.set(buyer)
             self.exclude_duplicates.set(exclude)
@@ -660,7 +663,7 @@ class _Window:
         self.source_is_folder = name.is_dir()
         self.batch_source.set(str(name))
         self._clear_batch()
-        self.status.set(self._scope_notice + "可以检查文件，或先选择核对选项。")
+        self.status.set(self._scope_notice + prompt)
 
     def _clear_batch(self, *_: str) -> None:
         self._scan_notice = self._shown_notice = None
