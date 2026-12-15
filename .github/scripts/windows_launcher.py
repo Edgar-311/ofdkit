@@ -65,14 +65,22 @@ def main() -> int:
                 if (not wait_for_job() or window.tabs.select() != str(window.batch_tab)
                         or len(window.filtered_rows) != 3):
                     return 2
-                first = folder / "首次导出.xlsx"
                 dialog = filedialog.asksaveasfilename
-                try:
-                    filedialog.asksaveasfilename = lambda **kw: str(first) if kw["initialfile"] == "样例发票汇总" else ""
-                    window.export_all.invoke()
-                finally:
-                    filedialog.asksaveasfilename = dialog
-                if not wait_for_job() or not first.exists():
+
+                def export_exercise(target):
+                    def choose(**options):
+                        name = options["initialfile"] + options["defaultextension"]
+                        return str(target) if name == target.name and not target.exists() else ""
+
+                    try:
+                        filedialog.asksaveasfilename = choose
+                        window.export_all.invoke()
+                    finally:
+                        filedialog.asksaveasfilename = dialog
+                    return wait_for_job() and target.is_file()
+
+                first = folder / "样例发票汇总.xlsx"
+                if not export_exercise(first):
                     return 2
                 with ZipFile(first) as workbook:
                     sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
@@ -99,6 +107,20 @@ def main() -> int:
                 window.reader_batch.invoke()
                 if window.tabs.select() != str(window.batch_tab) or window.batch is not first_batch:
                     return 2
+                # Re-run the printed exercise without suggesting the original file for replacement.
+                window.clear_filters.invoke()
+                window.duplicate_toggle.invoke()
+                window.check_batch.invoke()
+                if not wait_for_job() or window.batch is None or not window.batch.exclude_duplicates:
+                    return 2
+                comparison = folder / "样例发票汇总-排重对照.xlsx"
+                if not export_exercise(comparison) or first.read_bytes() != original:
+                    return 2
+                with ZipFile(comparison) as workbook:
+                    sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+                    if (sheet.findtext('.//{*}c[@r="M4"]/{*}v') != "106.00"
+                            or sheet.findtext('.//{*}c[@r="M5"]/{*}v') != "159.00"):
+                        return 2
                 window.recursive.set(True)
                 for source, expected_path, expected in (
                     (folder, standalone, standalone.name),

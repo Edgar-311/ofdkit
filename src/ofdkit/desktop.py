@@ -925,6 +925,8 @@ class _Window:
         filename = "筛选结果" if filtered else "发票汇总"
         if self._options_before_sample is not None:
             filename = "样例" + filename
+            if batch.exclude_duplicates:
+                filename += "-排重对照"
         title = "导出筛选结果" if filtered else "导出全部记录"
         if batch.has_nested_zips:
             title = ("导出筛选结果" if filtered else "导出全部已查记录") + "（不含内层 ZIP）"

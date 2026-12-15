@@ -198,6 +198,48 @@ class DesktopTest(unittest.TestCase):
                 else:
                     self.assertEqual(total.find("m:v", ns).text, "143.50")
 
+    @unittest.skipIf(desktop.tk is None, "Tk is unavailable")
+    def test_practice_suggests_a_second_name_for_the_exclusion_comparison(self):
+        window = desktop._Window.__new__(desktop._Window)
+        window.busy = False
+        window.root = object()
+        window.status = unittest.mock.Mock()
+        window._filter_timer = None
+        window._start = lambda status, job, receive: receive(job())
+
+        def suggested(**kw):
+            path = self.root / (kw["initialfile"] + kw["defaultextension"])
+            return "" if path.exists() else str(path)  # Decline any overwrite.
+
+        first = self.root / "样例发票汇总.xlsx"
+        second = self.root / "样例发票汇总-排重对照.xlsx"
+        with patch.object(desktop.filedialog, "asksaveasfilename", side_effect=suggested):
+            window._options_before_sample = ("", False)
+            window.batch = desktop_data.scan_invoice_sample("", False)
+            window._choose_batch_destination()
+            original = first.read_bytes()
+            window.batch = desktop_data.scan_invoice_sample("", True)
+            window._choose_batch_destination()
+        self.assertTrue(second.exists(), "The two sample exports must not suggest the same path")
+        self.assertEqual(first.read_bytes(), original)
+        self.assertEqual(invoice_sheet_values(first)[4][12], "265.00")
+        rows = invoice_sheet_values(second)
+        self.assertEqual([r[12] for r in rows[1:]], ["106.00", "53.00", "106.00", "159.00"])
+        self.assertIn("未计入合计", rows[3][13])
+
+        window.filtered_rows = (window.batch.rows[1],)
+        with patch.object(desktop.filedialog, "asksaveasfilename", return_value="") as picker:
+            window._choose_batch_destination(filtered=True)
+        self.assertEqual(picker.call_args.kwargs["initialfile"], "样例筛选结果-排重对照")
+
+        # Only the suggested example name changes; real exports and user overrides stay as before.
+        window._options_before_sample = None
+        custom = self.root / "自选.xlsx"
+        with patch.object(desktop.filedialog, "asksaveasfilename", return_value=str(custom)) as picker:
+            window._choose_batch_destination()
+        self.assertEqual(picker.call_args.kwargs["initialfile"], "发票汇总")
+        self.assertEqual(custom.read_bytes(), second.read_bytes())
+
     def test_excel_marks_only_real_subsets_beside_the_total(self):
         from ofdkit.report import display_width
 

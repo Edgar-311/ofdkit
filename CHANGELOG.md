@@ -7,6 +7,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- 内置发票练习开启排重后，建议文件名增加“排重对照”，方便把两份表保存在一起比较。
+- The desktop suggests a distinct filename for the duplicate-exclusion exercise,
+  so both sample workbooks can be compared in the same folder.
+
 - 桌面导出的 Excel 和 CSV 不再带上本机上级目录。保留子目录及 ZIP 内位置；
   同一压缩包内位置相同的记录另标原始序号。含路径的错误详情留在本机。
 - Desktop Excel and CSV exports use relative source labels, not the computer's
