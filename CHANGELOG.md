@@ -5,6 +5,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.12.8] - 2026-12-16
+
 ### Fixed
 
 - 内置发票练习开启排重后，建议文件名增加“排重对照”，方便把两份表保存在一起比较。
